@@ -2,6 +2,8 @@ import os, urllib.parse, urllib.request, json, secrets
 from fastapi import APIRouter, Depends, HTTPException, status
 from fastapi.responses import RedirectResponse
 from sqlalchemy.orm import Session
+from sqlalchemy import func
+from sqlalchemy.exc import IntegrityError
 from ..database import get_db
 from .. import models, schemas
 from ..auth import hash_password, verify_password, create_access_token, get_current_user
@@ -51,11 +53,12 @@ def client_creds(provider):
 
 @router.post("/register", response_model=schemas.Token)
 def register(payload: schemas.UserCreate, db: Session = Depends(get_db)):
-    if db.query(models.User).filter(models.User.email == payload.email).first():
-        raise HTTPException(status_code=400, detail="Email already registered")
+    email = payload.email.strip().lower()
+    if db.query(models.User).filter(func.lower(models.User.email) == email).first():
+        raise HTTPException(status_code=409, detail="This email address is already registered. Please use a different email address or log in to your existing account.")
     avatar = payload.avatar or (payload.name[:2].upper() if payload.name else "")
     user = models.User(
-        email=payload.email,
+        email=email,
         password_hash=hash_password(payload.password),
         name=payload.name,
         role=payload.role,
@@ -64,7 +67,11 @@ def register(payload: schemas.UserCreate, db: Session = Depends(get_db)):
         avatar=avatar,
     )
     db.add(user)
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(status_code=409, detail="This email address is already registered. Please use a different email address or log in to your existing account.")
     db.refresh(user)
     token = create_access_token({"sub": str(user.id), "role": user.role})
     return {"access_token": token, "token_type": "bearer", "user": user}
@@ -72,7 +79,8 @@ def register(payload: schemas.UserCreate, db: Session = Depends(get_db)):
 
 @router.post("/login", response_model=schemas.Token)
 def login(payload: schemas.UserLogin, db: Session = Depends(get_db)):
-    user = db.query(models.User).filter(models.User.email == payload.email).first()
+    email = payload.email.strip().lower()
+    user = db.query(models.User).filter(func.lower(models.User.email) == email).first()
     if not user or not verify_password(payload.password, user.password_hash):
         raise HTTPException(status_code=401, detail="Invalid credentials")
     if not user.is_active:
@@ -83,6 +91,18 @@ def login(payload: schemas.UserLogin, db: Session = Depends(get_db)):
 
 @router.get("/me", response_model=schemas.UserOut)
 def me(current_user: models.User = Depends(get_current_user)):
+    return current_user
+
+@router.put("/me", response_model=schemas.UserOut)
+def update_me(payload: schemas.ProfileUpdate, db: Session = Depends(get_db), current_user: models.User = Depends(get_current_user)):
+    if payload.name is not None and payload.name.strip():
+        current_user.name = payload.name.strip()
+        if payload.avatar is None:
+            current_user.avatar = current_user.name[:2].upper()
+    if payload.avatar is not None:
+        current_user.avatar = payload.avatar
+    db.commit()
+    db.refresh(current_user)
     return current_user
 
 
@@ -198,7 +218,7 @@ def forgot_password(payload: schemas.ForgotPasswordRequest, db: Session = Depend
     email = payload.email
     host, port, smtp_user, smtp_pass, sender, frontend, missing = _smtp_config()
     logger.info("Password reset requested for %s via %s:%s", email[:3] + "***", host, port)
-    user = db.query(models.User).filter(models.User.email == email).first()
+    user = db.query(models.User).filter(func.lower(models.User.email) == email).first()
     # Always respond generically to avoid account enumeration.
     if user and user.is_active:
         # Invalidate any previous unused tokens for this user.
@@ -302,7 +322,7 @@ def oauth_callback(provider: str, code: str = None, state: str = None, db: Sessi
             userinfo = json.loads(resp.read().decode())
     except Exception as e:
         raise HTTPException(400, f"Userinfo failed: {e}")
-    email = userinfo.get("email")
+    email = (userinfo.get("email") or "").strip().lower()
     name = userinfo.get("name") or userinfo.get("given_name") or (email.split("@")[0] if email else "User")
     if not email:
         raise HTTPException(400, "No email from provider")

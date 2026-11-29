@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react'
 import type { PageProps } from '../types'
-import { obligationsApi } from '../api'
+import { obligationsApi, contractsApi, usersApi } from '../api'
 import { LayoutGrid, List, Calendar, Plus, Search, Filter, MoreHorizontal, Clock, X } from 'lucide-react'
 import { useTheme } from '../context/ThemeContext'
 
@@ -36,15 +36,50 @@ const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 
 export function Obligations({ navigate }: PageProps) {
   const { theme: t } = useTheme()
   const [obligations, setObligations] = useState<any[]>([])
+  const [contracts, setContracts] = useState<any[]>([])
+  const [users, setUsers] = useState<any[]>([])
   const [view, setView] = useState<ViewMode>('kanban')
   const [search, setSearch] = useState('')
   const [priorityFilter, setPriorityFilter] = useState('all')
   const [showAddForm, setShowAddForm] = useState(false)
+  const [newObligation, setNewObligation] = useState<any>({ title: '', contract_id: '', owner: '', due_date: '', priority: 'Medium', description: '' })
+  const [savingObligation, setSavingObligation] = useState(false)
+  const [addObligationError, setAddObligationError] = useState('')
+  const nextObligationId = `OBL-${String(obligations.reduce((max: number, o: any) => {
+    const m = String(o.obligation_id || '').match(/OBL-(\d+)/)
+    return m ? Math.max(max, parseInt(m[1], 10)) : max
+  }, 0) + 1).padStart(3, '0')}`
+  const [showEditForm, setShowEditForm] = useState(false)
+  const [editingObligation, setEditingObligation] = useState<any>(null)
+  const [savingEdit, setSavingEdit] = useState(false)
+  const [completingObligation, setCompletingObligation] = useState(false)
+  const [obligationActionError, setObligationActionError] = useState('')
   const [showFilterPanel, setShowFilterPanel] = useState(false)
   const [selectedObligation, setSelectedObligation] = useState<any | null>(null)
   const [calMonth, setCalMonth] = useState(new Date().getMonth())
   const [calYear, setCalYear] = useState(new Date().getFullYear())
-  useEffect(() => { obligationsApi.list().then(setObligations).catch(()=>setObligations([])) }, [])
+  const loadObligations = async () => {
+    try {
+      const [obs, cons, us] = await Promise.all([obligationsApi.list(), contractsApi.list(), usersApi.list()])
+      setContracts(cons || [])
+      setUsers(us || [])
+      const cmap = Object.fromEntries((cons || []).map((c: any) => [c.id, c.title]))
+      setObligations((obs || []).map((o: any) => ({
+        ...o,
+        contract: cmap[o.contract_id] || '',
+        dueDate: o.due_date || '',
+        tags: o.tags || [],
+        completion: o.completion || 0,
+        dept: o.dept || '',
+        status: o.status === 'completed' ? 'done' : o.status === 'in-progress' ? 'in-progress' : o.status === 'review' ? 'review' : 'todo',
+        priority: (o.priority || 'medium').toLowerCase(),
+        owner: o.owner || '',
+      })))
+    } catch {
+      setObligations([])
+    }
+  }
+  useEffect(() => { loadObligations() }, [])
 
   const columns = [
     { id: 'todo', label: 'To Do', color: t.mutedLight, bg: t.bg },
@@ -109,7 +144,7 @@ export function Obligations({ navigate }: PageProps) {
               </div>
             )}
           </div>
-          <button onClick={() => setShowAddForm(true)} className="flex items-center gap-2 px-4 py-2 rounded-xl text-white text-sm font-medium" style={{ background: t.primary }}>
+          <button onClick={() => { setAddObligationError(''); setShowAddForm(true) }} className="flex items-center gap-2 px-4 py-2 rounded-xl text-white text-sm font-medium" style={{ background: t.primary }}>
             <Plus size={14} />Add Obligation
           </button>
         </div>
@@ -217,6 +252,7 @@ export function Obligations({ navigate }: PageProps) {
                           <button style={{ color: t.mutedLight }}><MoreHorizontal size={14} /></button>
                         </div>
 
+                        <div className="text-xs font-semibold mb-1" style={{ color: t.primary }}>{ob.obligation_id}</div>
                         <p className="text-sm font-medium mb-2 leading-snug" style={{ color: t.fg }}>{ob.title}</p>
 
                         <p className="text-xs mb-3 truncate" style={{ color: t.mutedLight }}>{ob.contract}</p>
@@ -419,43 +455,75 @@ export function Obligations({ navigate }: PageProps) {
               <button onClick={() => setShowAddForm(false)} style={{ color: t.mutedLight }}><X size={18} /></button>
             </div>
             <div className="space-y-4">
+              {addObligationError && <div className="text-sm text-red-600">{addObligationError}</div>}
+              <div>
+                <label className="block text-sm font-medium mb-1.5" style={{ color: t.fgSecondary }}>Obligation ID</label>
+                <input type="text" readOnly value={nextObligationId} className="w-full px-4 py-2.5 rounded-xl border text-sm outline-none opacity-70" style={{ borderColor: t.border, color: t.fg, background: t.bg }} />
+              </div>
               <div>
                 <label className="block text-sm font-medium mb-1.5" style={{ color: t.fgSecondary }}>Obligation Title</label>
-                <input type="text" placeholder="e.g. Q4 Compliance Certification" className="w-full px-4 py-2.5 rounded-xl border text-sm outline-none" style={{ borderColor: t.border, color: t.fg, background: t.bg }} />
+                <input type="text" placeholder="e.g. Q4 Compliance Certification" className="w-full px-4 py-2.5 rounded-xl border text-sm outline-none" style={{ borderColor: t.border, color: t.fg, background: t.bg }} value={newObligation.title} onChange={e => setNewObligation((p: any) => ({ ...p, title: e.target.value }))} />
               </div>
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className="block text-sm font-medium mb-1.5" style={{ color: t.fgSecondary }}>Contract</label>
-                  <select className="w-full px-4 py-2.5 rounded-xl border text-sm outline-none" style={{ borderColor: t.border, color: t.fg, background: t.bg }}>
-                    {([] as any[]).map(c => <option key={c}>{c}</option>)}
+                  <select className="w-full px-4 py-2.5 rounded-xl border text-sm outline-none" style={{ borderColor: t.border, color: t.fg, background: t.bg }} value={newObligation.contract_id} onChange={e => setNewObligation((p: any) => ({ ...p, contract_id: e.target.value }))}>
+                    <option value="">Select contract</option>
+                    {contracts.map(c => <option key={c.id} value={c.id}>{(c.reference_number || '').trim()} — {c.title}</option>)}
                   </select>
                 </div>
                 <div>
                   <label className="block text-sm font-medium mb-1.5" style={{ color: t.fgSecondary }}>Owner</label>
-                  <select className="w-full px-4 py-2.5 rounded-xl border text-sm outline-none" style={{ borderColor: t.border, color: t.fg, background: t.bg }}>
-                    {([] as any[]).map(o => <option key={o}>{o}</option>)}
+                  <select className="w-full px-4 py-2.5 rounded-xl border text-sm outline-none" style={{ borderColor: t.border, color: t.fg, background: t.bg }} value={newObligation.owner} onChange={e => setNewObligation((p: any) => ({ ...p, owner: e.target.value }))}>
+                    <option value="">Select owner</option>
+                    {users.map(u => <option key={u.id} value={u.name}>{u.name}</option>)}
                   </select>
                 </div>
               </div>
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className="block text-sm font-medium mb-1.5" style={{ color: t.fgSecondary }}>Due Date</label>
-                  <input type="date" className="w-full px-4 py-2.5 rounded-xl border text-sm outline-none" style={{ borderColor: t.border, color: t.fg, background: t.bg }} />
+                  <input type="date" className="w-full px-4 py-2.5 rounded-xl border text-sm outline-none" style={{ borderColor: t.border, color: t.fg, background: t.bg }} value={newObligation.due_date} onChange={e => setNewObligation((p: any) => ({ ...p, due_date: e.target.value }))} />
                 </div>
                 <div>
                   <label className="block text-sm font-medium mb-1.5" style={{ color: t.fgSecondary }}>Priority</label>
-                  <select className="w-full px-4 py-2.5 rounded-xl border text-sm outline-none" style={{ borderColor: t.border, color: t.fg, background: t.bg }}>
+                  <select className="w-full px-4 py-2.5 rounded-xl border text-sm outline-none" style={{ borderColor: t.border, color: t.fg, background: t.bg }} value={newObligation.priority} onChange={e => setNewObligation((p: any) => ({ ...p, priority: e.target.value }))}>
                     {['Critical', 'High', 'Medium', 'Low'].map(p => <option key={p}>{p}</option>)}
                   </select>
                 </div>
               </div>
               <div>
                 <label className="block text-sm font-medium mb-1.5" style={{ color: t.fgSecondary }}>Description</label>
-                <textarea placeholder="Describe the obligation..." className="w-full px-4 py-2.5 rounded-xl border text-sm outline-none resize-none" style={{ borderColor: t.border, color: t.fg, background: t.bg }} rows={3} />
+                <textarea placeholder="Describe the obligation..." className="w-full px-4 py-2.5 rounded-xl border text-sm outline-none resize-none" style={{ borderColor: t.border, color: t.fg, background: t.bg }} rows={3} value={newObligation.description} onChange={e => setNewObligation((p: any) => ({ ...p, description: e.target.value }))} />
               </div>
               <div className="flex gap-3 pt-1">
                 <button onClick={() => setShowAddForm(false)} className="flex-1 py-2.5 rounded-xl border text-sm font-medium" style={{ borderColor: t.border, color: t.muted }}>Cancel</button>
-                <button onClick={() => setShowAddForm(false)} className="flex-1 py-2.5 rounded-xl text-white text-sm font-medium" style={{ background: t.primary }}>Add Obligation</button>
+                <button disabled={savingObligation} onClick={async () => {
+                  if (!newObligation.title || !newObligation.title.trim()) {
+                    setAddObligationError('Obligation title is required')
+                    return
+                  }
+                  setAddObligationError('')
+                  setSavingObligation(true)
+                  try {
+                    await obligationsApi.create({
+                      title: newObligation.title,
+                      description: newObligation.description,
+                      contract_id: newObligation.contract_id ? Number(newObligation.contract_id) : null,
+                      due_date: newObligation.due_date,
+                      priority: newObligation.priority.toLowerCase(),
+                      owner: newObligation.owner,
+                      status: 'pending',
+                    })
+                    await loadObligations()
+                    setShowAddForm(false)
+                    setNewObligation({ title: '', contract_id: '', owner: '', due_date: '', priority: 'Medium', description: '' })
+                  } catch (e) {
+                    console.error(e)
+                  } finally {
+                    setSavingObligation(false)
+                  }
+                }} className="flex-1 py-2.5 rounded-xl text-white text-sm font-medium" style={{ background: t.primary }}>{savingObligation ? 'Saving...' : 'Add Obligation'}</button>
               </div>
             </div>
           </div>
@@ -472,12 +540,13 @@ export function Obligations({ navigate }: PageProps) {
             </div>
             <div className="space-y-5">
               <div>
+                <div className="text-xs font-semibold mb-1" style={{ color: t.primary }}>{selectedObligation.obligation_id}</div>
                 <h4 className="text-sm font-semibold mb-2" style={{ color: t.fg }}>{selectedObligation.title}</h4>
                 <div className="flex items-center gap-2 flex-wrap">
                   <span className="text-xs font-medium px-2 py-0.5 rounded-full" style={{ background: priorityConfig[selectedObligation.priority]?.bg, color: priorityConfig[selectedObligation.priority]?.text }}>
                     {selectedObligation.priority}
                   </span>
-                  <span className="text-xs px-2 py-0.5 rounded-full" style={{ background: t.infoBg, color: t.info }}>{selectedObligation.status}</span>
+                  <span className="text-xs px-2 py-0.5 rounded-full" style={{ background: t.infoBg, color: t.info }}>{{ 'todo': 'To Do', 'in-progress': 'In Progress', 'review': 'In Review', 'done': 'Done' }[selectedObligation.status] || selectedObligation.status}</span>
                 </div>
               </div>
               {[
@@ -500,9 +569,132 @@ export function Obligations({ navigate }: PageProps) {
                   <span className="text-sm font-semibold" style={{ color: t.fg }}>{selectedObligation.completion}%</span>
                 </div>
               </div>
+              {obligationActionError && <div className="text-sm text-red-600">{obligationActionError}</div>}
               <div className="flex gap-2 pt-2">
-                <button className="flex-1 py-2.5 rounded-xl text-white text-sm font-medium" style={{ background: t.primary }}>Mark Complete</button>
-                <button className="flex-1 py-2.5 rounded-xl border text-sm font-medium" style={{ borderColor: t.border, color: t.muted }}>Edit</button>
+                <button disabled={completingObligation || selectedObligation.status === 'done' || selectedObligation.status === 'completed'} onClick={async () => {
+                  if (completingObligation) return
+                  setCompletingObligation(true)
+                  setObligationActionError('')
+                  try {
+                    const updated = await obligationsApi.update(selectedObligation.id, { status: 'completed' })
+                    setObligations(prev => prev.map(o => o.id === updated.id ? { ...o, ...updated, status: 'done', priority: (updated.priority || o.priority || 'medium').toLowerCase() } : o))
+                    setSelectedObligation((prev: any) => prev ? { ...prev, status: 'done', completion: 100 } : prev)
+                    await loadObligations()
+                  } catch (e: any) {
+                    setObligationActionError(e?.message || 'Failed to mark complete')
+                  } finally {
+                    setCompletingObligation(false)
+                  }
+                }} className="flex-1 py-2.5 rounded-xl text-white text-sm font-medium disabled:opacity-60" style={{ background: t.primary }}>{completingObligation ? 'Saving...' : 'Mark Complete'}</button>
+                <button onClick={() => {
+                  setEditingObligation({
+                    id: selectedObligation.id,
+                    obligation_id: selectedObligation.obligation_id || '',
+                    title: selectedObligation.title || '',
+                    contract_id: selectedObligation.contract_id || '',
+                    owner: selectedObligation.owner || '',
+                    due_date: selectedObligation.dueDate || selectedObligation.due_date || '',
+                    priority: (selectedObligation.priority || 'medium').charAt(0).toUpperCase() + (selectedObligation.priority || 'medium').slice(1),
+                    status: selectedObligation.status || 'todo',
+                    description: selectedObligation.description || '',
+                  })
+                  setObligationActionError('')
+                  setShowEditForm(true)
+                }} className="flex-1 py-2.5 rounded-xl border text-sm font-medium" style={{ borderColor: t.border, color: t.muted }}>Edit</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+      {showEditForm && editingObligation && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center" style={{ background: 'rgba(0,0,0,0.5)' }} onClick={() => setShowEditForm(false)}>
+          <div className="w-full max-w-lg rounded-2xl border shadow-2xl p-6" style={{ background: t.surface, borderColor: t.border }} onClick={e => e.stopPropagation()}>
+            <div className="flex items-center justify-between mb-5">
+              <h3 className="text-base font-semibold" style={{ color: t.fg }}>Edit Obligation</h3>
+              <button onClick={() => setShowEditForm(false)} style={{ color: t.mutedLight }}><X size={18} /></button>
+            </div>
+            {obligationActionError && <div className="mb-3 text-sm text-red-600">{obligationActionError}</div>}
+            <div className="space-y-4">
+              <div>
+                <label className="block text-sm font-medium mb-1.5" style={{ color: t.fgSecondary }}>Obligation ID</label>
+                <input type="text" readOnly value={editingObligation.obligation_id || ''} className="w-full px-4 py-2.5 rounded-xl border text-sm outline-none opacity-70" style={{ borderColor: t.border, color: t.fg, background: t.bg }} />
+              </div>
+              <div>
+                <label className="block text-sm font-medium mb-1.5" style={{ color: t.fgSecondary }}>Obligation Title</label>
+                <input type="text" className="w-full px-4 py-2.5 rounded-xl border text-sm outline-none" style={{ borderColor: t.border, color: t.fg, background: t.bg }} value={editingObligation.title} onChange={e => setEditingObligation((p: any) => ({ ...p, title: e.target.value }))} />
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-sm font-medium mb-1.5" style={{ color: t.fgSecondary }}>Contract</label>
+                  <select className="w-full px-4 py-2.5 rounded-xl border text-sm outline-none" style={{ borderColor: t.border, color: t.fg, background: t.bg }} value={editingObligation.contract_id} onChange={e => setEditingObligation((p: any) => ({ ...p, contract_id: e.target.value }))}>
+                    <option value="">Select contract</option>
+                    {contracts.map(c => <option key={c.id} value={c.id}>{(c.reference_number || '').trim()} — {c.title}</option>)}
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-sm font-medium mb-1.5" style={{ color: t.fgSecondary }}>Owner</label>
+                  <select className="w-full px-4 py-2.5 rounded-xl border text-sm outline-none" style={{ borderColor: t.border, color: t.fg, background: t.bg }} value={editingObligation.owner} onChange={e => setEditingObligation((p: any) => ({ ...p, owner: e.target.value }))}>
+                    <option value="">Select owner</option>
+                    {users.map(u => <option key={u.id} value={u.name}>{u.name}</option>)}
+                  </select>
+                </div>
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-sm font-medium mb-1.5" style={{ color: t.fgSecondary }}>Due Date</label>
+                  <input type="date" className="w-full px-4 py-2.5 rounded-xl border text-sm outline-none" style={{ borderColor: t.border, color: t.fg, background: t.bg }} value={editingObligation.due_date} onChange={e => setEditingObligation((p: any) => ({ ...p, due_date: e.target.value }))} />
+                </div>
+                <div>
+                  <label className="block text-sm font-medium mb-1.5" style={{ color: t.fgSecondary }}>Priority</label>
+                  <select className="w-full px-4 py-2.5 rounded-xl border text-sm outline-none" style={{ borderColor: t.border, color: t.fg, background: t.bg }} value={editingObligation.priority} onChange={e => setEditingObligation((p: any) => ({ ...p, priority: e.target.value }))}>
+                    {['Critical', 'High', 'Medium', 'Low'].map(p => <option key={p}>{p}</option>)}
+                  </select>
+                </div>
+              </div>
+              <div>
+                <label className="block text-sm font-medium mb-1.5" style={{ color: t.fgSecondary }}>Status</label>
+                <select className="w-full px-4 py-2.5 rounded-xl border text-sm outline-none" style={{ borderColor: t.border, color: t.fg, background: t.bg }} value={editingObligation.status} onChange={e => setEditingObligation((p: any) => ({ ...p, status: e.target.value }))}>
+                  <option value="todo">To Do</option>
+                  <option value="in-progress">In Progress</option>
+                  <option value="review">In Review</option>
+                  <option value="done">Done</option>
+                </select>
+              </div>
+              <div>
+                <label className="block text-sm font-medium mb-1.5" style={{ color: t.fgSecondary }}>Description</label>
+                <textarea className="w-full px-4 py-2.5 rounded-xl border text-sm outline-none resize-none" style={{ borderColor: t.border, color: t.fg, background: t.bg }} rows={3} value={editingObligation.description} onChange={e => setEditingObligation((p: any) => ({ ...p, description: e.target.value }))} />
+              </div>
+              <div className="flex gap-3 pt-1">
+                <button onClick={() => setShowEditForm(false)} className="flex-1 py-2.5 rounded-xl border text-sm font-medium" style={{ borderColor: t.border, color: t.muted }}>Cancel</button>
+                <button disabled={savingEdit} onClick={async () => {
+                  if (!editingObligation.title || !editingObligation.title.trim()) {
+                    setObligationActionError('Obligation title is required')
+                    return
+                  }
+                  setObligationActionError('')
+                  setSavingEdit(true)
+                  setObligationActionError('')
+                  try {
+                    const statusMap: Record<string, string> = { todo: 'pending', 'in-progress': 'in-progress', review: 'review', done: 'completed' }
+                    await obligationsApi.update(editingObligation.id, {
+                      title: editingObligation.title,
+                      description: editingObligation.description,
+                      contract_id: editingObligation.contract_id ? Number(editingObligation.contract_id) : null,
+                      due_date: editingObligation.due_date,
+                      priority: editingObligation.priority.toLowerCase(),
+                      owner: editingObligation.owner,
+                      status: statusMap[editingObligation.status] || 'pending',
+                    })
+                    await loadObligations()
+                    setShowEditForm(false)
+                    setEditingObligation(null)
+                    if (selectedObligation?.id === editingObligation.id) setSelectedObligation(null)
+                  } catch (e: any) {
+                    setObligationActionError(e?.message || 'Failed to update obligation')
+                  } finally {
+                    setSavingEdit(false)
+                  }
+                }} className="flex-1 py-2.5 rounded-xl text-white text-sm font-medium" style={{ background: t.primary }}>{savingEdit ? 'Saving...' : 'Save Changes'}</button>
               </div>
             </div>
           </div>

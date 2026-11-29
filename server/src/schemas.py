@@ -1,4 +1,4 @@
-from pydantic import BaseModel, EmailStr, Field
+from pydantic import BaseModel, EmailStr, Field, field_validator
 from typing import Optional, List
 from datetime import datetime
 
@@ -9,13 +9,28 @@ class UserCreate(BaseModel):
     password: str = Field(min_length=6)
     role: str = "employee"
     organization: Optional[str] = ""
-    department: Optional[str] = ""
+    department: str
     avatar: Optional[str] = ""
+
+    @field_validator("email")
+    @classmethod
+    def normalize_email(cls, v):
+        return str(v).strip().lower()
+
+    @field_validator("department")
+    @classmethod
+    def normalize_department(cls, v):
+        return (v or "").strip()
 
 
 class UserLogin(BaseModel):
     email: EmailStr
     password: str
+
+    @field_validator("email")
+    @classmethod
+    def normalize_email(cls, v):
+        return str(v).strip().lower()
 
 
 class UserOut(BaseModel):
@@ -44,7 +59,7 @@ class ContractBase(BaseModel):
     contract_type: Optional[str] = ""
     department: Optional[str] = ""
     owner: Optional[str] = ""
-    status: Optional[str] = "draft"
+    status: Optional[str] = "Draft"
     provider_name: Optional[str] = ""
     provider_email: Optional[str] = ""
     customer_name: Optional[str] = ""
@@ -112,6 +127,7 @@ class ContractOut(ContractBase):
     extracted_text: Optional[str] = ""
     documents: Optional[List["ContractDocumentOut"]] = []
     created_by: Optional[int] = None
+    updated_by: Optional[int] = None
     approved_by: Optional[int] = None
     approved_by_name: Optional[str] = ""
     approved_by_role: Optional[str] = ""
@@ -126,6 +142,7 @@ class ContractOut(ContractBase):
 
 class ObligationBase(BaseModel):
     title: str
+    obligation_id: Optional[str] = ""
     description: Optional[str] = ""
     contract_id: Optional[int] = None
     due_date: Optional[str] = ""
@@ -233,15 +250,27 @@ class AuditLogOut(BaseModel):
     action: Optional[str] = ""
     resource: Optional[str] = ""
     details: Optional[str] = ""
+    contract_id: Optional[int] = None
     ip_address: Optional[str] = ""
     created_at: Optional[datetime] = None
 
     class Config:
         from_attributes = True
 
+class AuditLogCreate(BaseModel):
+    action: Optional[str] = "comment"
+    resource: Optional[str] = "contract"
+    details: Optional[str] = ""
+    contract_id: Optional[int] = None
+
 
 class ForgotPasswordRequest(BaseModel):
     email: EmailStr
+
+    @field_validator("email")
+    @classmethod
+    def normalize_email(cls, v):
+        return str(v).strip().lower()
 
 
 class ResetPasswordRequest(BaseModel):
@@ -256,6 +285,10 @@ class SettingOut(BaseModel):
 
     class Config:
         from_attributes = True
+
+class ProfileUpdate(BaseModel):
+    name: Optional[str] = None
+    avatar: Optional[str] = None
 
 class ContractDocumentOut(BaseModel):
     id: int

@@ -1,21 +1,30 @@
-import { useState } from 'react'
+import { useState, useEffect } from 'react'
 import type { PageProps, User } from '../types'
 import { Camera, Edit2, Save, Shield, Bell, Download, LogOut, CheckCircle2, TrendingUp } from 'lucide-react'
 import { useTheme } from '../context/ThemeContext'
+import { authApi } from '../api'
 
 interface ProfileProps extends PageProps {
   user: User
+  onUserUpdate?: (user: any) => void
 }
 
 const activityHistory: any[] = []
 
-export function Profile({ navigate, user }: ProfileProps) {
+export function Profile({ navigate, user, onUserUpdate }: ProfileProps) {
   const { theme: t } = useTheme()
   const [editing, setEditing] = useState(false)
   const [saved, setSaved] = useState(false)
+  const [saving, setSaving] = useState(false)
+  const [error, setError] = useState('')
   const [name, setName] = useState(user.name)
   const [role, setRole] = useState(user.role)
   const [bio, setBio] = useState('Contract management professional with 8+ years of experience in enterprise SaaS environments. Specializing in compliance, risk management, and contract lifecycle optimization.')
+
+  useEffect(() => {
+    setName(user.name)
+    setRole(user.role)
+  }, [user])
 
   const typeColors: Record<string, { bg: string; text: string }> = {
     approval: { bg: t.successBg, text: t.success },
@@ -25,10 +34,21 @@ export function Profile({ navigate, user }: ProfileProps) {
     team: { bg: t.warningBg, text: t.warning },
   }
 
-  const handleSave = () => {
-    setEditing(false)
-    setSaved(true)
-    setTimeout(() => setSaved(false), 3000)
+  const handleSave = async () => {
+    if (saving) return
+    setSaving(true)
+    setError('')
+    try {
+      const updated = await authApi.updateMe({ name: name.trim() })
+      if (onUserUpdate) onUserUpdate(updated)
+      setEditing(false)
+      setSaved(true)
+      setTimeout(() => setSaved(false), 3000)
+    } catch (e: any) {
+      setError(e?.message || 'Failed to update profile')
+    } finally {
+      setSaving(false)
+    }
   }
 
   return (
@@ -67,8 +87,8 @@ export function Profile({ navigate, user }: ProfileProps) {
                 {editing ? (
                   <>
                     <button onClick={() => setEditing(false)} className="px-4 py-2 rounded-xl border text-sm" style={{ borderColor: t.border, color: t.muted }}>Cancel</button>
-                    <button onClick={handleSave} className="flex items-center gap-2 px-4 py-2 rounded-xl text-white text-sm font-medium" style={{ background: t.primary }}>
-                      <Save size={14} />Save Changes
+                    <button disabled={saving} onClick={handleSave} className="flex items-center gap-2 px-4 py-2 rounded-xl text-white text-sm font-medium disabled:opacity-60" style={{ background: t.primary }}>
+                      <Save size={14} />{saving ? 'Saving...' : 'Save Changes'}
                     </button>
                   </>
                 ) : (
@@ -91,8 +111,8 @@ export function Profile({ navigate, user }: ProfileProps) {
                     />
                     <input
                       value={role}
-                      onChange={e => setRole(e.target.value)}
-                      className="w-full px-3 py-2 rounded-xl border text-sm outline-none"
+                      disabled
+                      className="w-full px-3 py-2 rounded-xl border text-sm outline-none opacity-60"
                       style={{ borderColor: t.border, color: t.fgSecondary, background: t.surface }}
                     />
                     <textarea
@@ -102,6 +122,7 @@ export function Profile({ navigate, user }: ProfileProps) {
                       className="w-full px-3 py-2 rounded-xl border text-sm outline-none resize-none"
                       style={{ borderColor: t.border, color: t.muted, background: t.surface }}
                     />
+                    {error && <div className="text-sm text-red-600">{error}</div>}
                   </div>
                 ) : (
                   <>

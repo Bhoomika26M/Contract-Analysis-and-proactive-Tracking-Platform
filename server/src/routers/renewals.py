@@ -8,8 +8,8 @@ from ..auth import get_current_user
 router = APIRouter(prefix="/api/renewals", tags=["renewals"])
 
 
-def log_audit(db, user, action, resource, details=""):
-    db.add(models.AuditLog(user_id=user.id, user_name=user.name, action=action, resource=resource, details=details))
+def log_audit(db, user, action, resource, details="", contract_id=None):
+    db.add(models.AuditLog(user_id=user.id, user_name=user.name, action=action, resource=resource, details=details, contract_id=contract_id))
     db.commit()
 
 
@@ -24,7 +24,7 @@ def create_item(payload: schemas.RenewalCreate, db: Session = Depends(get_db), u
     db.add(r)
     db.commit()
     db.refresh(r)
-    log_audit(db, user, "created", "renewal", str(r.id))
+    log_audit(db, user, "created", "renewal", str(r.id), contract_id=payload.contract_id)
     return r
 
 
@@ -45,7 +45,7 @@ def update_item(item_id: int, payload: schemas.RenewalUpdate, db: Session = Depe
         setattr(r, k, v)
     db.commit()
     db.refresh(r)
-    log_audit(db, user, "updated", "renewal", str(r.id))
+    log_audit(db, user, "updated", "renewal", str(r.id), contract_id=r.contract_id)
     return r
 
 

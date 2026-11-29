@@ -49,7 +49,7 @@ export function Users({ navigate }: PageProps) {
     (roleFilter === 'all' || u.role === roleFilter) &&
     ((u.name || '').toLowerCase().includes(search.toLowerCase()) ||
       (u.email || '').toLowerCase().includes(search.toLowerCase()) ||
-      (u.dept || '').toLowerCase().includes(search.toLowerCase()))
+      (u.department || '').toLowerCase().includes(search.toLowerCase()))
   )
 
   const avatarColors = [t.primary, t.info, t.purple, t.warning, t.danger, t.success]
@@ -77,7 +77,7 @@ export function Users({ navigate }: PageProps) {
           { label: 'Total Users', value: users.length, color: t.info, bg: t.infoBg },
           { label: 'Active', value: users.filter(u => u.status === 'active').length, color: t.success, bg: t.successBg },
           { label: 'Pending Invite', value: users.filter(u => u.status === 'pending').length, color: t.warning, bg: t.warningBg },
-          { label: 'Departments', value: [...new Set(users.map(u => u.dept))].length, color: t.primary, bg: t.primaryBg },
+          { label: 'Departments', value: [...new Set(users.map(u => u.department || 'Not assigned'))].length, color: t.primary, bg: t.primaryBg },
         ].map(s => (
           <div key={s.label} className="rounded-2xl border p-4" style={{ borderColor: t.border, background: t.surface }}>
             <div className="text-2xl font-bold mb-0.5" style={{ color: s.color }}>{s.value}</div>
@@ -143,7 +143,7 @@ export function Users({ navigate }: PageProps) {
                       {user.role}
                     </span>
                   </td>
-                  <td className="px-5 py-4 text-sm" style={{ color: t.fgSecondary }}>{user.dept}</td>
+                  <td className="px-5 py-4 text-sm" style={{ color: t.fgSecondary }}>{user.department || 'Not assigned'}</td>
                   <td className="px-5 py-4 text-sm font-semibold" style={{ color: t.fg }}>{user.contracts}</td>
                   <td className="px-5 py-4 text-sm" style={{ color: t.muted }}>{user.lastLogin}</td>
                   <td className="px-5 py-4">
@@ -205,7 +205,7 @@ export function Users({ navigate }: PageProps) {
                 <span className="text-xs px-2 py-1 rounded-full font-medium" style={{ background: roleColors[selectedUser.role]?.bg ?? t.borderLight, color: roleColors[selectedUser.role]?.text ?? t.muted }}>
                   {selectedUser.role}
                 </span>
-                <span className="text-xs px-2 py-1 rounded-full" style={{ background: t.borderLight, color: t.muted }}>{selectedUser.dept}</span>
+                <span className="text-xs px-2 py-1 rounded-full" style={{ background: t.borderLight, color: t.muted }}>{selectedUser.department || 'Not assigned'}</span>
               </div>
             </div>
 

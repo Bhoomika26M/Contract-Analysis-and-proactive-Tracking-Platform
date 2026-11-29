@@ -39,6 +39,7 @@ export const authApi = {
   register: (payload: any) =>
     api<{ access_token: string; user: any }>('/api/auth/register', { method: 'POST', body: JSON.stringify(payload) }),
   me: () => api<any>('/api/auth/me'),
+  updateMe: (payload: any) => api<any>('/api/auth/me', { method: 'PUT', body: JSON.stringify(payload) }),
   forgotPassword: (email: string) =>
     api<{ message: string }>('/api/auth/forgot-password', { method: 'POST', body: JSON.stringify({ email }) }),
   resetPassword: (token: string, new_password: string, confirm_password?: string) =>
@@ -123,7 +124,10 @@ export const usersApi = {
   remove: (id: number) => api<void>(`/api/users/${id}`, { method: 'DELETE' }),
 }
 
-export const auditApi = { list: () => api<any[]>('/api/audit-logs') }
+export const auditApi = {
+  list: () => api<any[]>('/api/audit-logs'),
+  create: (payload: any) => api<any>('/api/audit-logs', { method: 'POST', body: JSON.stringify(payload) }),
+}
 export const settingsApi = {
   list: () => api<any[]>('/api/settings'),
   set: (key: string, value: string) => api<any>(`/api/settings/${key}`, { method: 'PUT', body: JSON.stringify({ value }) }),

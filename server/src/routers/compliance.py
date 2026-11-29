@@ -8,8 +8,8 @@ from ..auth import get_current_user
 router = APIRouter(prefix="/api/compliance", tags=["compliance"])
 
 
-def log_audit(db, user, action, resource, details=""):
-    db.add(models.AuditLog(user_id=user.id, user_name=user.name, action=action, resource=resource, details=details))
+def log_audit(db, user, action, resource, details="", contract_id=None):
+    db.add(models.AuditLog(user_id=user.id, user_name=user.name, action=action, resource=resource, details=details, contract_id=contract_id))
     db.commit()
 
 
@@ -24,7 +24,7 @@ def create_item(payload: schemas.ComplianceItemCreate, db: Session = Depends(get
     db.add(c)
     db.commit()
     db.refresh(c)
-    log_audit(db, user, "created", "compliance", c.requirement)
+    log_audit(db, user, "created", "compliance", c.requirement, contract_id=payload.contract_id)
     return c
 
 
@@ -37,6 +37,7 @@ def update_item(item_id: int, payload: schemas.ComplianceItemCreate, db: Session
         setattr(c, k, v)
     db.commit()
     db.refresh(c)
+    log_audit(db, user, "updated", "compliance", c.requirement, contract_id=c.contract_id)
     return c
 
 
