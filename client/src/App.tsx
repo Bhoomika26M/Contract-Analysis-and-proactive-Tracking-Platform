@@ -168,9 +168,9 @@ export default function App() {
     const page = (() => {
       switch (currentPage) {
         case 'dashboard': return <Dashboard {...props} role={selectedRole} />
-        case 'contracts': return <Contracts {...props} view="repository" role={selectedRole} />
-        case 'contract-details': return <Contracts {...props} view="details" role={selectedRole} />
-        case 'upload-contract': return <Contracts {...props} view="upload" role={selectedRole} />
+        case 'contracts': return <Contracts {...props} view="repository" role={selectedRole} userId={currentUserData?.id ?? null} />
+        case 'contract-details': return <Contracts {...props} view="details" role={selectedRole} userId={currentUserData?.id ?? null} />
+        case 'upload-contract': return <Contracts {...props} view="upload" role={selectedRole} userId={currentUserData?.id ?? null} />
         case 'obligations': return <Obligations {...props} />
         case 'renewals': return <Renewals {...props} tab="overview" />
         case 'renewals-all': return <Renewals {...props} tab="all" />
@@ -182,7 +182,7 @@ export default function App() {
         case 'audit-logs': return <AuditLogs {...props} />
         case 'users': return <Users {...props} />
         case 'settings': return <Settings {...props} />
-        case 'profile': return <Profile {...props} user={currentUser} />
+        case 'profile': return <Profile {...props} user={currentUser} onUserUpdate={setCurrentUserData} />
         default: return <Dashboard {...props} role={selectedRole} />
       }
     })()

@@ -4,6 +4,8 @@ from typing import List
 from ..database import get_db
 from .. import models, schemas
 from ..auth import get_current_user, hash_password, require_role
+from sqlalchemy import func
+from sqlalchemy.exc import IntegrityError
 
 router = APIRouter(prefix="/api/users", tags=["users"])
 
@@ -15,10 +17,11 @@ def list_users(db: Session = Depends(get_db), user=Depends(get_current_user)):
 
 @router.post("", response_model=schemas.UserOut)
 def create_user(payload: schemas.UserCreate, db: Session = Depends(get_db), user=Depends(require_role("administrator"))):
-    if db.query(models.User).filter(models.User.email == payload.email).first():
-        raise HTTPException(400, "Email already registered")
+    email = payload.email.strip().lower()
+    if db.query(models.User).filter(func.lower(models.User.email) == email).first():
+        raise HTTPException(status_code=409, detail="This email address is already registered. Please use a different email address or log in to your existing account.")
     u = models.User(
-        email=payload.email,
+        email=email,
         password_hash=hash_password(payload.password),
         name=payload.name,
         role=payload.role,
@@ -27,7 +30,11 @@ def create_user(payload: schemas.UserCreate, db: Session = Depends(get_db), user
         avatar=payload.avatar or (payload.name[:2].upper() if payload.name else ""),
     )
     db.add(u)
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(status_code=409, detail="This email address is already registered. Please use a different email address or log in to your existing account.")
     db.refresh(u)
     return u
 
@@ -38,7 +45,10 @@ def update_user(user_id: int, payload: schemas.UserCreate, db: Session = Depends
     if not u:
         raise HTTPException(404, "User not found")
     u.name = payload.name
-    u.email = payload.email
+    new_email = payload.email.strip().lower()
+    if new_email != (u.email or "").strip().lower() and db.query(models.User).filter(func.lower(models.User.email) == new_email).first():
+        raise HTTPException(status_code=409, detail="This email address is already registered. Please use a different email address or log in to your existing account.")
+    u.email = new_email
     u.role = payload.role
     u.organization = payload.organization or u.organization
     u.department = payload.department or u.department

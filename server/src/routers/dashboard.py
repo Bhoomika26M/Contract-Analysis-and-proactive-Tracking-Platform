@@ -11,8 +11,8 @@ router = APIRouter(prefix="/api/dashboard", tags=["dashboard"])
 @router.get("/stats")
 def stats(db: Session = Depends(get_db), user=Depends(get_current_user)):
     total_contracts = db.query(models.Contract).count()
-    active = db.query(models.Contract).filter(models.Contract.status == "active").count()
-    pending = db.query(models.Contract).filter(models.Contract.status == "pending").count()
+    active = db.query(models.Contract).filter(models.Contract.status == "Active").count()
+    pending = db.query(models.Contract).filter(models.Contract.status.in_(["Under Review", "Pending Approval"])).count()
     now = datetime.utcnow()
     soon = now + timedelta(days=30)
     expiring_soon = db.query(models.Contract).filter(

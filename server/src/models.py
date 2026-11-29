@@ -1,4 +1,4 @@
-from sqlalchemy import Column, Integer, String, Float, DateTime, Boolean, Text, ForeignKey, JSON
+from sqlalchemy import Column, Integer, String, Float, DateTime, Boolean, Text, ForeignKey, JSON, func, Index
 from sqlalchemy.orm import relationship
 from datetime import datetime
 from .database import Base
@@ -31,7 +31,7 @@ class Contract(Base):
     contract_type = Column(String, default="")
     department = Column(String, default="")
     owner = Column(String, default="")
-    status = Column(String, default="draft")
+    status = Column(String, default="Draft")
     provider_name = Column(String, default="")
     provider_email = Column(String, default="")
     customer_name = Column(String, default="")
@@ -58,6 +58,7 @@ class Contract(Base):
     file_path = Column(String, default="")
     extracted_text = Column(Text, default="")
     created_by = Column(Integer, ForeignKey("users.id"), nullable=True)
+    updated_by = Column(Integer, ForeignKey("users.id"), nullable=True)
     approved_by = Column(Integer, ForeignKey("users.id"), nullable=True)
     approved_by_name = Column(String, default="")
     approved_by_role = Column(String, default="")
@@ -68,12 +69,14 @@ class Contract(Base):
 
     obligations = relationship("Obligation", back_populates="contract", cascade="all, delete-orphan")
     renewals = relationship("Renewal", back_populates="contract", cascade="all, delete-orphan")
+    compliance_items = relationship("ComplianceItem", cascade="all, delete-orphan")
     documents = relationship("ContractDocument", back_populates="contract", cascade="all, delete-orphan")
 
 
 class Obligation(Base):
     __tablename__ = "obligations"
     id = Column(Integer, primary_key=True, index=True)
+    obligation_id = Column(String, unique=True, index=True, default="")
     title = Column(String, nullable=False)
     description = Column(Text, default="")
     contract_id = Column(Integer, ForeignKey("contracts.id"), nullable=True)
@@ -131,6 +134,7 @@ class AuditLog(Base):
     action = Column(String, default="")
     resource = Column(String, default="")
     details = Column(Text, default="")
+    contract_id = Column(Integer, ForeignKey("contracts.id"), nullable=True)
     ip_address = Column(String, default="")
     created_at = Column(DateTime, default=now)
 

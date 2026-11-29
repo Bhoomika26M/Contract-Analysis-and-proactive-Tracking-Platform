@@ -27,6 +27,7 @@ def migrate():
         cur.execute("PRAGMA table_info(contracts)")
         existing = {row[1] for row in cur.fetchall()}
         columns = {
+            "updated_by": "INTEGER",
             "reference_number": "TEXT DEFAULT ''",
             "approved_by": "INTEGER",
             "approved_by_name": "TEXT DEFAULT ''",
@@ -63,6 +64,23 @@ def migrate():
         for name, decl in doc_columns.items():
             if name not in existing_docs:
                 cur.execute(f"ALTER TABLE contract_documents ADD COLUMN {name} {decl}")
+        # migrate audit_logs
+        cur.execute("PRAGMA table_info(audit_logs)")
+        existing_audit = {row[1] for row in cur.fetchall()}
+        if "contract_id" not in existing_audit:
+            cur.execute("ALTER TABLE audit_logs ADD COLUMN contract_id INTEGER")
+        try:
+            cur.execute("CREATE UNIQUE INDEX IF NOT EXISTS ux_users_email_nocase ON users (lower(email))")
+        except Exception:
+            pass
+        # Normalize contract statuses to workflow values without deleting records
+        try:
+            cur.execute("UPDATE contracts SET status='Draft' WHERE lower(status) IN ('draft')")
+            cur.execute("UPDATE contracts SET status='Under Review' WHERE lower(status) IN ('pending','pending approval','pending_review','pending review','under review','under_review')")
+            cur.execute("UPDATE contracts SET status='Active' WHERE lower(status) IN ('active','approved')")
+            cur.execute("UPDATE contracts SET status='Rejected' WHERE lower(status) IN ('rejected')")
+        except Exception:
+            pass
         conn.commit()
         conn.close()
     except Exception:

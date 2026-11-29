@@ -70,8 +70,8 @@ export function Dashboard({ navigate, role }: DashboardProps) {
     const auditLogs = (raw.auditLogs || []).filter((a: any) => inRange(a.created_at, filter))
     const compliance = raw.compliance || []
 
-    const activeContracts = allContracts.filter((c: any) => c.status === 'active').length
-    const pendingApprovals = allContracts.filter((c: any) => c.status === 'pending').length
+    const activeContracts = allContracts.filter((c: any) => String(c.status).toLowerCase() === 'active').length
+    const pendingApprovals = allContracts.filter((c: any) => String(c.status).toLowerCase() === 'under review' || String(c.status).toLowerCase() === 'pending approval' || String(c.status).toLowerCase() === 'pending').length
     const totalObligations = (raw.obligations || []).length
     const completedObligations = (raw.obligations || []).filter((o: any) => o.status === 'completed').length
     const complianceRate = totalObligations ? Math.round((completedObligations / totalObligations) * 100) : 0
@@ -186,7 +186,7 @@ export function Dashboard({ navigate, role }: DashboardProps) {
       .map((c: any) => ({ name: c.title, category: c.contract_type || '', risk: riskScore(c.risk_level), value: c.value ? `${c.value}` : '', issue: c.risk_level }))
 
     const approvalQueue = allContracts
-      .filter((c: any) => c.status === 'pending')
+      .filter((c: any) => String(c.status).toLowerCase() === 'pending approval' || String(c.status).toLowerCase() === 'pending')
       .slice(0, 8)
       .map((c: any) => ({ contract: c.title, requestedBy: c.owner || '', dept: c.department || '', submitted: c.created_at ? new Date(c.created_at).toLocaleDateString() : '', value: c.value ? `${c.value}` : '', urgency: c.risk_level === 'high' || c.risk_level === 'critical' ? 'high' : 'medium' }))
 
@@ -290,7 +290,7 @@ export function Dashboard({ navigate, role }: DashboardProps) {
     </div>
   )
 
-  const KpiCard = ({ label, value, change, up, icon, color, bg, sub }: any) => (
+  const KpiCard = ({ label, value, change, up, icon, color, bg, sub, onArrow }: any) => (
     <div
       className="rounded-2xl p-4 border transition-all cursor-pointer"
       style={{ background: t.surface, borderColor: t.border, boxShadow: t.cardShadow }}
@@ -299,9 +299,23 @@ export function Dashboard({ navigate, role }: DashboardProps) {
     >
       <div className="flex items-center justify-between mb-3">
         <div className="p-2 rounded-xl" style={{ background: bg, color }}>{icon}</div>
-        <div className="flex items-center gap-0.5 text-xs font-semibold" style={{ color: up ? t.successText : t.dangerText }}>
-          {up ? <TrendingUp size={12} /> : <TrendingDown size={12} />}
-          {change}
+        <div className="flex items-center gap-1">
+          {onArrow && (
+            <button
+              onClick={e => { e.stopPropagation(); onArrow() }}
+              className="p-1 rounded-lg transition-all"
+              style={{ color: t.successText, cursor: 'pointer' }}
+              onMouseEnter={e => { (e.currentTarget as HTMLButtonElement).style.background = t.successBg; (e.currentTarget as HTMLButtonElement).style.transform = 'translateY(-1px)' }}
+              onMouseLeave={e => { (e.currentTarget as HTMLButtonElement).style.background = 'transparent'; (e.currentTarget as HTMLButtonElement).style.transform = 'translateY(0)' }}
+              aria-label={`Open ${label}`}
+            >
+              <ArrowUpRight size={14} />
+            </button>
+          )}
+          <div className="flex items-center gap-0.5 text-xs font-semibold" style={{ color: up ? t.successText : t.dangerText }}>
+            {up ? <TrendingUp size={12} /> : <TrendingDown size={12} />}
+            {change}
+          </div>
         </div>
       </div>
       <div className="text-2xl font-bold mb-0.5" style={{ color: t.fg }}>{value}</div>
@@ -359,10 +373,10 @@ export function Dashboard({ navigate, role }: DashboardProps) {
         </div>
 
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-          <KpiCard label="Total Users" value={fd.kpis.users} change={fd.kpis.userChange} up={fd.kpis.userUp} icon={<Users size={20} />} color={t.info} bg={t.infoBg} sub={fd.kpis.userSub} />
-          <KpiCard label="Active Contracts" value={fd.kpis.contracts} change={fd.kpis.contractChange} up={fd.kpis.contractUp} icon={<FileText size={20} />} color={t.primary} bg={t.primaryBg} sub={fd.kpis.contractSub} />
-          <KpiCard label="Pending Approvals" value={fd.kpis.pending} change={fd.kpis.pendingChange} up={fd.kpis.pendingUp} icon={<Clock size={20} />} color={t.warning} bg={t.warningBg} sub={fd.kpis.pendingSub} />
-          <KpiCard label="Compliance Rate" value={fd.kpis.compliance} change={fd.kpis.complianceChange} up={fd.kpis.complianceUp} icon={<Shield size={20} />} color={t.success} bg={t.successBg} sub={fd.kpis.complianceSub} />
+          <KpiCard label="Total Users" value={fd.kpis.users} change={fd.kpis.userChange} up={fd.kpis.userUp} icon={<Users size={20} />} color={t.info} bg={t.infoBg} sub={fd.kpis.userSub} onArrow={() => navigate('users')} />
+          <KpiCard label="Active Contracts" value={fd.kpis.contracts} change={fd.kpis.contractChange} up={fd.kpis.contractUp} icon={<FileText size={20} />} color={t.primary} bg={t.primaryBg} sub={fd.kpis.contractSub} onArrow={() => { try { localStorage.setItem('contractStatusFilter', 'active') } catch {} ; navigate('contracts') }} />
+          <KpiCard label="Pending Approvals" value={fd.kpis.pending} change={fd.kpis.pendingChange} up={fd.kpis.pendingUp} icon={<Clock size={20} />} color={t.warning} bg={t.warningBg} sub={fd.kpis.pendingSub} onArrow={() => { try { localStorage.setItem('contractStatusFilter', 'under review') } catch {} ; navigate('contracts') }} />
+          <KpiCard label="Compliance Rate" value={fd.kpis.compliance} change={fd.kpis.complianceChange} up={fd.kpis.complianceUp} icon={<Shield size={20} />} color={t.success} bg={t.successBg} sub={fd.kpis.complianceSub} onArrow={() => navigate('compliance')} />
         </div>
 
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">

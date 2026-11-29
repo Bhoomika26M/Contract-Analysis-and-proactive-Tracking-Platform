@@ -4,20 +4,21 @@ import {
   Search, Filter, Grid, List, Upload, Plus, Download, Eye, MoreHorizontal,
   FileText, X, CheckCircle2, Clock, AlertTriangle, ArrowUpDown,
   Paperclip, History, MessageSquare, Shield, RefreshCw, Tag, ChevronLeft, ChevronRight,
-  GitBranch, Check,
+  GitBranch, Check, Copy,
 } from 'lucide-react'
 import { useTheme } from '../context/ThemeContext'
 import { useEffect } from 'react'
-import { contractsApi, authApi } from '../api'
+import { contractsApi, authApi, obligationsApi, renewalsApi, complianceApi, auditApi } from '../api'
 import { ExportModal } from '../components/ExportModal'
 
 interface ContractsProps extends PageProps {
   view: 'repository' | 'upload' | 'details'
   role: Role
+  userId?: number | null
 }
 
 const canEdit = (role: Role) => role === 'administrator' || role === 'contract-manager'
-const canApprove = (role: Role) => role === 'administrator' || role === 'legal-manager'
+const canApprove = (role: Role) => role === 'administrator' || role === 'legal-manager' || role === 'contract-manager'
 const canCreate = (role: Role) => role === 'administrator' || role === 'contract-manager'
 
 const CURRENCY_SYMBOLS: Record<string, string> = {
@@ -27,7 +28,7 @@ export function currencySymbol(code?: string) {
   return CURRENCY_SYMBOLS[code || 'USD'] ?? (code || '$')
 }
 
-const detailTabs = ['Overview', 'Documents', 'Versions', 'Obligations', 'Renewals', 'Compliance', 'History']
+const detailTabs = ['Overview', 'Documents', 'Obligations', 'Renewals', 'Compliance', 'History']
 
 function UploadView({ navigate }: PageProps & { role: Role }) {
   const { theme: t } = useTheme()
@@ -36,7 +37,7 @@ function UploadView({ navigate }: PageProps & { role: Role }) {
   const [error, setError] = useState('')
   const [success, setSuccess] = useState('')
   const [form, setForm] = useState<any>({
-    title: '', reference_number: '', contract_type: '', department: '', owner: '', status: 'draft',
+    title: '', reference_number: '', contract_type: '', department: '', owner: '',
     provider_name: '', provider_email: '', customer_name: '', customer_email: '', additional_parties: '',
     value: '', currency: 'USD', payment_terms: '', payment_frequency: '',
     effective_date: '', expiry_date: '', auto_renewal: 'No', renewal_period: '', renewal_notice_period: '', termination_notice_period: '',
@@ -110,14 +111,6 @@ function UploadView({ navigate }: PageProps & { role: Role }) {
             <div>
               <label className={labelCls} style={{ color: t.fgSecondary }}>Contract Owner</label>
               <input className={inputCls} style={{ borderColor: t.border, color: t.fg, background: t.bg }} value={form.owner} onChange={e => set('owner', e.target.value)} />
-            </div>
-            <div>
-              <label className={labelCls} style={{ color: t.fgSecondary }}>Status</label>
-              <select className={inputCls} style={{ borderColor: t.border, color: t.fg, background: t.bg }} value={form.status} onChange={e => set('status', e.target.value)}>
-                <option value="draft">Draft</option>
-                <option value="pending">Pending Review</option>
-                <option value="active">Active</option>
-              </select>
             </div>
           </div>
         </div>
@@ -257,8 +250,11 @@ function UploadView({ navigate }: PageProps & { role: Role }) {
 
         <div className={sectionCls} style={{ borderColor: t.border, background: t.surface }}>
           <h3 className="text-base font-semibold" style={{ color: t.fg }}>Documents</h3>
-           <input ref={fileInputRef} type="file" multiple accept=".pdf,.docx,.doc,.txt,.csv,.json" className="block" onChange={e => setFiles(Array.from(e.target.files || []))} />
-           {files.length > 0 && (
+            <input ref={fileInputRef} type="file" multiple accept=".pdf,.doc,.docx" className="hidden" onChange={e => setFiles(Array.from(e.target.files || []))} />
+            <button type="button" onClick={() => fileInputRef.current?.click()} className="flex items-center gap-2 px-4 py-2.5 rounded-xl text-white text-sm font-medium" style={{ background: t.primary }}>
+              <Upload size={15} />Upload Document
+            </button>
+            {files.length > 0 && (
              <div className="text-sm space-y-1" style={{ color: t.muted }}>
                {files.map((f, i) => (
                  <div key={i} className="flex items-center justify-between gap-2">
@@ -280,7 +276,7 @@ function UploadView({ navigate }: PageProps & { role: Role }) {
   )
 }
 
-function DetailsView({ navigate, role }: PageProps & { role: Role }) {
+function DetailsView({ navigate, role, userId }: PageProps & { role: Role; userId?: number | null }) {
   const { theme: t } = useTheme()
   const [activeTab, setActiveTab] = useState('Overview')
   const [showApproveDialog, setShowApproveDialog] = useState(false)
@@ -291,8 +287,25 @@ function DetailsView({ navigate, role }: PageProps & { role: Role }) {
   const [editing, setEditing] = useState(false)
   const [editSaved, setEditSaved] = useState(false)
   const [documents, setDocuments] = useState<any[]>([])
+  const [newDocuments, setNewDocuments] = useState<File[]>([])
+  const [uploadingDocs, setUploadingDocs] = useState(false)
+  const docInputRef = useRef<HTMLInputElement>(null)
+  const [obligations, setObligations] = useState<any[]>([])
+  const [renewals, setRenewals] = useState<any[]>([])
+  const [compliance, setCompliance] = useState<any[]>([])
+  const [history, setHistory] = useState<any[]>([])
+  const [historyLoading, setHistoryLoading] = useState(false)
+  const [showCommentModal, setShowCommentModal] = useState(false)
+  const [commentText, setCommentText] = useState('')
+  const [savingComment, setSavingComment] = useState(false)
+  const [commentError, setCommentError] = useState('')
+  const [commentSuccess, setCommentSuccess] = useState('')
   const [creatorId, setCreatorId] = useState<number | null>(null)
-  const [currentUserId, setCurrentUserId] = useState<number | null>(null)
+  const [updatedBy, setUpdatedBy] = useState<number | null>(null)
+  const [currentUserId, setCurrentUserId] = useState<number | null>(userId ?? null)
+  useEffect(() => { setCurrentUserId(userId ?? null) }, [userId])
+  const [contractStatus, setContractStatus] = useState<string>('Draft')
+  const [rejectionReason, setRejectionReason] = useState('')
   const [contractData, setContractData] = useState<any>({
     title: '',
     category: '',
@@ -322,12 +335,18 @@ function DetailsView({ navigate, role }: PageProps & { role: Role }) {
     compliance_requirements: '',
     sla_uptime: '',
   })
+  const selectedContractId = Number(localStorage.getItem('selectedContractId')) || 0
   useEffect(() => {
-    const id = Number(localStorage.getItem('selectedContractId'))
+    const id = selectedContractId
     if (!id) return
-    authApi.me().then((u: any) => setCurrentUserId(u?.id ?? null)).catch(() => {})
+    if (currentUserId === null) {
+      authApi.me().then((u: any) => setCurrentUserId(u?.id ?? null)).catch(() => {})
+    }
     contractsApi.get(id).then((c: any) => {
       setCreatorId(c?.created_by ?? null)
+      setUpdatedBy(c?.updated_by ?? null)
+      setContractStatus(c?.status || 'Draft')
+      setRejectionReason(c?.rejection_reason || '')
       setContractData({
         title: c.title || '',
         category: c.contract_type || '',
@@ -357,10 +376,79 @@ function DetailsView({ navigate, role }: PageProps & { role: Role }) {
         compliance_requirements: c.compliance_requirements || '',
         sla_uptime: c.sla_uptime || '',
       })
-    }).then(() => { contractsApi.documents(id).then((d: any) => setDocuments(d || [])).catch(() => setDocuments([])) }).catch(() => {})
-  }, [])
+    }).then(() => {
+      contractsApi.documents(id).then((d: any) => setDocuments(d || [])).catch(() => setDocuments([]))
+      obligationsApi.list().then((data: any) => setObligations((data || []).filter((o: any) => o.contract_id === id))).catch(() => setObligations([]))
+      renewalsApi.list().then((data: any) => setRenewals((data || []).filter((r: any) => r.contract_id === id))).catch(() => setRenewals([]))
+      complianceApi.list().then((data: any) => setCompliance((data || []).filter((c: any) => c.contract_id === id))).catch(() => setCompliance([]))
+      setHistoryLoading(true)
+      auditApi.list().then((data: any) => setHistory((data || []).filter((a: any) => a.contract_id === id))).catch(() => setHistory([])).finally(() => setHistoryLoading(false))
+    }).catch(() => {})
+  }, [selectedContractId])
 
-  const handleEditSave = () => {
+  useEffect(() => {
+    if (activeTab !== 'History') return
+    const id = Number(localStorage.getItem('selectedContractId'))
+    if (!id) return
+    setHistoryLoading(true)
+    auditApi.list().then((data: any) => setHistory((data || []).filter((a: any) => a.contract_id === id))).catch(() => setHistory([])).finally(() => setHistoryLoading(false))
+  }, [activeTab, selectedContractId])
+
+  const handleEditSave = async () => {
+    const id = Number(localStorage.getItem('selectedContractId'))
+    if (id && newDocuments.length > 0) {
+      setUploadingDocs(true)
+      try {
+        const created = await contractsApi.addDocuments(id, newDocuments)
+        setDocuments(prev => [...(created || []), ...prev])
+        setNewDocuments([])
+      } catch (e) {
+        console.error(e)
+      } finally {
+        setUploadingDocs(false)
+      }
+    }
+    if (id) {
+      try {
+        const payload = {
+          title: contractData.title,
+          contract_type: contractData.category,
+          department: contractData.dept,
+          owner: contractData.owner,
+          value: Number(String(contractData.value).replace(/[^0-9.]/g, '')) || 0,
+          effective_date: contractData.effectiveDate,
+          expiry_date: contractData.expiryDate,
+          payment_terms: contractData.paymentTerms,
+          auto_renewal: contractData.autoRenewal,
+          governing_law: contractData.governingLaw,
+          termination_notice_period: contractData.terminationNotice,
+          sla_uptime: contractData.slaUptime || contractData.sla_uptime,
+          summary: contractData.summary,
+          reference_number: contractData.reference_number,
+          provider_name: contractData.provider_name,
+          provider_email: contractData.provider_email,
+          customer_name: contractData.customer_name,
+          customer_email: contractData.customer_email,
+          additional_parties: contractData.additional_parties,
+          currency: contractData.currency,
+          payment_frequency: contractData.payment_frequency,
+          renewal_period: contractData.renewal_period,
+          renewal_notice_period: contractData.renewal_notice_period,
+          description: contractData.description,
+          key_terms: contractData.key_terms,
+          compliance_requirements: contractData.compliance_requirements,
+        }
+         await contractsApi.update(id, payload)
+         setContractStatus('Under Review')
+         setUpdatedBy(currentUserId)
+         setApproved(false)
+         setRejected(false)
+         const logs = await auditApi.list()
+         setHistory((logs || []).filter((a: any) => a.contract_id === id))
+      } catch (e) {
+        console.error(e)
+      }
+    }
     setEditSaved(true)
     setTimeout(() => { setEditSaved(false); setEditing(false) }, 1500)
   }
@@ -397,12 +485,24 @@ function DetailsView({ navigate, role }: PageProps & { role: Role }) {
             ) : (
               <h2 className="text-xl font-bold" style={{ color: t.fg }}>{contractData.title}</h2>
             )}
+            <div className="flex items-center gap-2 mt-1">
+              <span className="text-xs font-semibold" style={{ color: t.mutedLight }}>Contract ID:</span>
+              <span className="text-sm font-bold" style={{ color: t.primary }}>{(contractData.reference_number || '').trim()}</span>
+              <button
+                type="button"
+                onClick={() => { if (contractData.reference_number) navigator.clipboard?.writeText((contractData.reference_number || '').trim()) }}
+                className="p-1 rounded-md transition-all"
+                style={{ color: t.primary }}
+                title="Copy Contract ID"
+              >
+                <Copy size={13} />
+              </button>
+            </div>
             <div className="flex items-center gap-3 mt-1">
               <span className="text-sm" style={{ color: t.muted }}>{contractData.category} · {contractData.dept}</span>
-              <div className="flex items-center gap-1.5 px-2 py-0.5 rounded-full" style={{ background: t.successBg }}>
-                <CheckCircle2 size={11} style={{ color: t.success }} />
-                <span className="text-xs font-medium" style={{ color: t.success }}>Active</span>
-              </div>
+            <div className="flex items-center gap-1.5 px-2 py-0.5 rounded-full" style={{ background: contractStatus === 'Active' ? t.successBg : contractStatus === 'Rejected' ? t.dangerBg : t.infoBg }}>
+              <span className="text-xs font-medium" style={{ color: contractStatus === 'Active' ? t.success : contractStatus === 'Rejected' ? t.danger : t.info }}>{contractStatus}</span>
+            </div>
               <div className="flex items-center gap-1.5 px-2 py-0.5 rounded-full" style={{ background: t.borderLight }}>
                 <div className="w-1.5 h-1.5 rounded-full" style={{ background: riskConfig.low.color }} />
                 <span className="text-xs font-medium" style={{ color: t.muted }}>Low Risk</span>
@@ -412,7 +512,26 @@ function DetailsView({ navigate, role }: PageProps & { role: Role }) {
         </div>
         <div className="flex gap-2">
           <button
-            onClick={() => { const a = document.createElement('a'); a.href = '#'; a.download = (contractData.title || 'contract') + '.pdf'; a.click() }}
+            onClick={async () => {
+              try {
+                const doc = (documents && documents.length ? documents[0] : null)
+                const path = doc?.file_path || ''
+                if (!path) throw new Error('No document available')
+                const res = await fetch(`/uploads/${path}`)
+                if (!res.ok) throw new Error('Failed to fetch document')
+                const blob = await res.blob()
+                const url = URL.createObjectURL(blob)
+                const a = document.createElement('a')
+                a.href = url
+                a.download = doc?.file_name || `${contractData.title || 'contract'}.${String(doc?.file_name || path).split('.').pop() || 'pdf'}`
+                document.body.appendChild(a)
+                a.click()
+                document.body.removeChild(a)
+                setTimeout(() => URL.revokeObjectURL(url), 10000)
+              } catch (e) {
+                console.error(e)
+              }
+            }}
             className="flex items-center gap-2 px-4 py-2 rounded-xl border text-sm font-medium"
             style={{ borderColor: t.border, color: t.fgSecondary, background: t.surface }}>
             <Download size={15} />Download
@@ -422,19 +541,14 @@ function DetailsView({ navigate, role }: PageProps & { role: Role }) {
           )}
           {editing && (
             <>
-              <button onClick={() => setEditing(false)} className="flex items-center gap-2 px-4 py-2 rounded-xl border text-sm font-medium" style={{ borderColor: t.border, color: t.muted, background: t.surface }}>Cancel</button>
+               <button onClick={() => { setEditing(false); setNewDocuments([]) }} className="flex items-center gap-2 px-4 py-2 rounded-xl border text-sm font-medium" style={{ borderColor: t.border, color: t.muted, background: t.surface }}>Cancel</button>
               <button onClick={handleEditSave} className="flex items-center gap-2 px-4 py-2 rounded-xl text-white text-sm font-semibold transition-all" style={{ background: editSaved ? t.success : t.primary }}>
                 {editSaved ? <><Check size={14} />Saved!</> : 'Save Changes'}
               </button>
             </>
           )}
-          <button
-            onClick={() => setShowVersionHistory(true)}
-            className="flex items-center gap-2 px-4 py-2 rounded-xl border text-sm font-medium"
-            style={{ borderColor: t.border, color: t.fgSecondary, background: t.surface }}>
-            <GitBranch size={15} />Versions
-          </button>
-          {canApprove(role) && !(creatorId !== null && currentUserId !== null && creatorId === currentUserId) && (!approved && !rejected ? (
+
+          {canApprove(role) && contractStatus === 'Under Review' && !(creatorId !== null && currentUserId !== null && creatorId === currentUserId) && (!approved && !rejected ? (
             <>
               <button onClick={() => setShowApproveDialog(true)} className="flex items-center gap-2 px-4 py-2 rounded-xl text-white text-sm font-medium" style={{ background: t.success }}><CheckCircle2 size={15} />Approve</button>
               <button onClick={() => setShowRejectDialog(true)} className="flex items-center gap-2 px-4 py-2 rounded-xl text-white text-sm font-medium" style={{ background: t.danger }}><X size={15} />Reject</button>
@@ -496,6 +610,12 @@ function DetailsView({ navigate, role }: PageProps & { role: Role }) {
         <div className="col-span-2 space-y-4">
           {activeTab === 'Overview' && (
             <>
+              {rejectionReason && (
+                <div className="rounded-2xl border p-5" style={{ borderColor: t.danger, background: t.dangerBg }}>
+                  <h4 className="text-sm font-semibold mb-2" style={{ color: t.danger }}>Rejection Reason</h4>
+                  <p className="text-sm leading-relaxed" style={{ color: t.fg }}>{rejectionReason}</p>
+                </div>
+              )}
               <div className="rounded-2xl border p-5" style={{ borderColor: editing ? t.primary + '50' : t.border, background: t.surface }}>
                 <h4 className="text-sm font-semibold mb-3" style={{ color: t.fg }}>Contract Summary</h4>
                 {editing ? (
@@ -529,27 +649,99 @@ function DetailsView({ navigate, role }: PageProps & { role: Role }) {
           )}
           {activeTab === 'Obligations' && (
             <div className="rounded-2xl border p-5" style={{ borderColor: t.border, background: t.surface }}>
-              <h4 className="text-sm font-semibold mb-4" style={{ color: t.fg }}>Obligations (8)</h4>
-              <div className="space-y-3">
-                {([] as any[]).map(obl => (
-                  <div key={obl.title} className="flex items-center gap-3 p-3 rounded-xl" style={{ background: t.bg }}>
-                    <div className="w-2 h-2 rounded-full flex-shrink-0" style={{ background: obl.status === 'completed' ? t.success : obl.status === 'in-progress' ? t.info : t.warning }} />
-                    <div className="flex-1">
-                      <div className="text-sm font-medium" style={{ color: t.fg }}>{obl.title}</div>
-                      <div className="text-xs" style={{ color: t.mutedLight }}>Due {obl.due} · {obl.owner}</div>
+              <h4 className="text-sm font-semibold mb-4" style={{ color: t.fg }}>Obligations</h4>
+              {obligations.length === 0 ? (
+                <p className="text-sm" style={{ color: t.muted }}>No obligations for this contract</p>
+              ) : (
+                <div className="space-y-3">
+                  {obligations.map((obl: any) => (
+                    <div key={obl.id} className="flex items-center gap-3 p-3 rounded-xl" style={{ background: t.bg }}>
+                      <div className="w-2 h-2 rounded-full flex-shrink-0" style={{ background: obl.status === 'completed' ? t.success : obl.status === 'in-progress' ? t.info : t.warning }} />
+                      <div className="flex-1">
+                        <div className="text-sm font-medium" style={{ color: t.fg }}>{obl.title}</div>
+                        <div className="text-xs" style={{ color: t.mutedLight }}>Due {obl.due_date || 'N/A'} · {obl.owner || 'Unassigned'}</div>
+                        {obl.description && <div className="text-xs mt-1" style={{ color: t.muted }}>{obl.description}</div>}
+                      </div>
+                      <span className="text-xs px-2 py-1 rounded-full" style={{ background: obl.status === 'completed' ? t.successBg : obl.status === 'in-progress' ? t.infoBg : t.warningBg, color: obl.status === 'completed' ? t.success : obl.status === 'in-progress' ? t.info : t.warning }}>
+                        {obl.status === 'in-progress' ? 'In Progress' : (obl.status || 'pending').charAt(0).toUpperCase() + (obl.status || 'pending').slice(1)}
+                      </span>
                     </div>
-                    <span className="text-xs px-2 py-1 rounded-full" style={{ background: obl.status === 'completed' ? t.successBg : obl.status === 'in-progress' ? t.infoBg : t.warningBg, color: obl.status === 'completed' ? t.success : obl.status === 'in-progress' ? t.info : t.warning }}>
-                      {obl.status === 'in-progress' ? 'In Progress' : obl.status.charAt(0).toUpperCase() + obl.status.slice(1)}
-                    </span>
-                  </div>
-                ))}
-              </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+          {activeTab === 'Renewals' && (
+            <div className="rounded-2xl border p-5" style={{ borderColor: t.border, background: t.surface }}>
+              <h4 className="text-sm font-semibold mb-4" style={{ color: t.fg }}>Renewals</h4>
+              {renewals.length === 0 ? (
+                <p className="text-sm" style={{ color: t.muted }}>No renewal reminders for this contract</p>
+              ) : (
+                <div className="space-y-3">
+                  {renewals.map((r: any) => (
+                    <div key={r.id} className="p-3 rounded-xl" style={{ background: t.bg }}>
+                      <div className="flex items-center justify-between mb-1">
+                        <div className="text-sm font-medium" style={{ color: t.fg }}>Renewal {r.id}</div>
+                        <span className="text-xs px-2 py-1 rounded-full" style={{ background: t.infoBg, color: t.info }}>{r.status || 'pending'}</span>
+                      </div>
+                      <div className="text-xs" style={{ color: t.mutedLight }}>Renewal date: {r.renewal_date || 'N/A'} · Value: {r.value || 0}</div>
+                      {r.notes && <div className="text-xs mt-1" style={{ color: t.muted }}>{r.notes}</div>}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+          {activeTab === 'Compliance' && (
+            <div className="rounded-2xl border p-5" style={{ borderColor: t.border, background: t.surface }}>
+              <h4 className="text-sm font-semibold mb-4" style={{ color: t.fg }}>Compliance</h4>
+              {compliance.length === 0 ? (
+                <p className="text-sm" style={{ color: t.muted }}>No compliance records for this contract</p>
+              ) : (
+                <div className="space-y-3">
+                  {compliance.map((c: any) => (
+                    <div key={c.id} className="p-3 rounded-xl" style={{ background: t.bg }}>
+                      <div className="flex items-center justify-between mb-1">
+                        <div className="text-sm font-medium" style={{ color: t.fg }}>{c.requirement}</div>
+                        <span className="text-xs px-2 py-1 rounded-full" style={{ background: c.status === 'completed' ? t.successBg : t.warningBg, color: c.status === 'completed' ? t.success : t.warning }}>{c.status || 'pending'}</span>
+                      </div>
+                      {c.notes && <div className="text-xs" style={{ color: t.muted }}>{c.notes}</div>}
+                      {c.checked_at && <div className="text-xs mt-1" style={{ color: t.mutedLight }}>Checked: {c.checked_at}</div>}
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
           )}
           {activeTab === 'Documents' && (
             <div className="rounded-2xl border p-5" style={{ borderColor: t.border, background: t.surface }}>
-              <h4 className="text-sm font-semibold mb-4" style={{ color: t.fg }}>Documents</h4>
-              {documents.length === 0 ? (
+              <div className="flex items-center justify-between mb-4">
+                <h4 className="text-sm font-semibold" style={{ color: t.fg }}>Documents</h4>
+                {editing && (
+                  <button type="button" onClick={() => docInputRef.current?.click()} className="flex items-center gap-2 px-4 py-2 rounded-xl text-white text-sm font-medium" style={{ background: t.primary }}>
+                    <Upload size={15} />Add Document
+                  </button>
+                )}
+              </div>
+              <input ref={docInputRef} type="file" multiple accept=".pdf,.doc,.docx" className="hidden" onChange={e => {
+                const selected = Array.from(e.target.files || [])
+                setNewDocuments(prev => [...prev, ...selected])
+                if (docInputRef.current) docInputRef.current.value = ''
+              }} />
+              {editing && newDocuments.length > 0 && (
+                <div className="space-y-2 mb-4">
+                  {newDocuments.map((f, i) => (
+                    <div key={i} className="flex items-center justify-between gap-3 p-3 rounded-xl border" style={{ borderColor: t.border, background: t.bg }}>
+                      <div className="flex items-center gap-2 min-w-0">
+                        <Paperclip size={14} style={{ color: t.primary }} />
+                        <span className="text-sm font-medium truncate" style={{ color: t.fg }}>{f.name}</span>
+                      </div>
+                      <button type="button" onClick={() => setNewDocuments(prev => prev.filter((_, idx) => idx !== i))} style={{ color: t.danger }} aria-label="Remove file">✕</button>
+                    </div>
+                  ))}
+                </div>
+              )}
+              {documents.length === 0 && newDocuments.length === 0 ? (
                 <p className="text-sm" style={{ color: t.muted }}>No documents uploaded</p>
               ) : (
                 <div className="space-y-2">
@@ -576,7 +768,30 @@ function DetailsView({ navigate, role }: PageProps & { role: Role }) {
               )}
             </div>
           )}
-          {(activeTab !== 'Overview' && activeTab !== 'Obligations' && activeTab !== 'Documents') && (
+          {activeTab === 'History' && (
+            <div className="rounded-2xl border p-5" style={{ borderColor: t.border, background: t.surface }}>
+              <h4 className="text-sm font-semibold mb-4" style={{ color: t.fg }}>History</h4>
+              {historyLoading ? (
+                <p className="text-sm" style={{ color: t.muted }}>Loading history...</p>
+              ) : history.length === 0 ? (
+                <p className="text-sm" style={{ color: t.muted }}>No activity recorded for this contract</p>
+              ) : (
+                <div className="space-y-4">
+                  {history.map((h: any) => (
+                    <div key={h.id} className="flex gap-3 pb-4 border-b last:border-0" style={{ borderColor: t.borderLight }}>
+                      <div className="w-2 h-2 rounded-full mt-2 flex-shrink-0" style={{ background: t.primary }} />
+                      <div className="flex-1">
+                        <div className="text-sm font-medium" style={{ color: t.fg }}>{h.action} {h.resource}</div>
+                        <div className="text-xs" style={{ color: t.muted }}>{h.details}</div>
+                        <div className="text-xs mt-1" style={{ color: t.mutedLight }}>{h.user_name} · {h.created_at ? new Date(h.created_at).toLocaleString() : ''}</div>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+          {(activeTab !== 'Overview' && activeTab !== 'Obligations' && activeTab !== 'Documents' && activeTab !== 'Renewals' && activeTab !== 'Compliance' && activeTab !== 'History') && (
             <div className="rounded-2xl border p-8 text-center" style={{ borderColor: t.border, background: t.surface }}>
               <div className="w-12 h-12 rounded-2xl flex items-center justify-center mx-auto mb-3" style={{ background: t.borderLight }}>
                 {activeTab === 'Documents' ? <Paperclip size={20} style={{ color: t.mutedLight }} /> :
@@ -609,7 +824,7 @@ function DetailsView({ navigate, role }: PageProps & { role: Role }) {
               {[
                 { icon: <RefreshCw size={14} />, label: 'Initiate Renewal', onClick: () => navigate('renewals'), roles: ['administrator', 'legal-manager', 'contract-manager', 'department-head', 'employee'] },
                 { icon: <Shield size={14} />, label: 'Run Compliance Check', onClick: () => navigate('compliance'), roles: ['administrator', 'compliance-officer', 'contract-manager'] },
-                { icon: <MessageSquare size={14} />, label: 'Add Comment', onClick: () => {}, roles: ['administrator', 'legal-manager', 'compliance-officer', 'contract-manager', 'department-head', 'employee'] },
+                { icon: <MessageSquare size={14} />, label: 'Add Comment', onClick: () => { setCommentError(''); setCommentSuccess(''); setCommentText(''); setShowCommentModal(true) }, roles: ['administrator', 'legal-manager', 'compliance-officer', 'contract-manager', 'department-head', 'employee'] },
               ].filter(action => action.roles.includes(role)).map(action => (
                 <button
                   key={action.label}
@@ -628,6 +843,48 @@ function DetailsView({ navigate, role }: PageProps & { role: Role }) {
         </div>
       </div>
 
+      {showCommentModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center" style={{ background: 'rgba(0,0,0,0.5)' }} onClick={() => setShowCommentModal(false)}>
+          <div className="w-full max-w-lg rounded-2xl border shadow-2xl p-6" style={{ background: t.surface, borderColor: t.border }} onClick={e => e.stopPropagation()}>
+            <div className="flex items-center justify-between mb-5">
+              <h3 className="text-base font-semibold" style={{ color: t.fg }}>Add Comment</h3>
+              <button onClick={() => setShowCommentModal(false)} style={{ color: t.mutedLight }}><X size={18} /></button>
+            </div>
+            {commentError && <div className="mb-3 text-sm text-red-600">{commentError}</div>}
+            {commentSuccess && <div className="mb-3 text-sm text-green-600">{commentSuccess}</div>}
+            <textarea
+              className="w-full px-4 py-2.5 rounded-xl border text-sm outline-none resize-none"
+              style={{ borderColor: t.border, color: t.fg, background: t.bg }}
+              rows={4}
+              placeholder="Enter your comment..."
+              value={commentText}
+              onChange={e => setCommentText(e.target.value)}
+            />
+            <div className="flex gap-3 pt-4">
+              <button onClick={() => setShowCommentModal(false)} className="flex-1 py-2.5 rounded-xl border text-sm font-medium" style={{ borderColor: t.border, color: t.muted }}>Cancel</button>
+              <button disabled={savingComment} onClick={async () => {
+                if (!commentText.trim()) return
+                setSavingComment(true)
+                setCommentError('')
+                try {
+                  const id = selectedContractId
+                  await auditApi.create({ contract_id: id, action: 'comment', resource: 'contract', details: commentText.trim() })
+                  const logs = await auditApi.list()
+                  setHistory((logs || []).filter((a: any) => a.contract_id === id))
+                  setCommentSuccess('Comment added successfully')
+                  setCommentText('')
+                  setTimeout(() => { setShowCommentModal(false); setCommentSuccess('') }, 800)
+                } catch (e: any) {
+                  setCommentError(e?.message || 'Failed to add comment')
+                } finally {
+                  setSavingComment(false)
+                }
+              }} className="flex-1 py-2.5 rounded-xl text-white text-sm font-medium disabled:opacity-60" style={{ background: t.primary }}>{savingComment ? 'Saving...' : 'Add Comment'}</button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Approve Dialog */}
       {showApproveDialog && (
         <Modal title="Approve Contract" onClose={() => setShowApproveDialog(false)}>
@@ -640,7 +897,20 @@ function DetailsView({ navigate, role }: PageProps & { role: Role }) {
             style={{ borderColor: t.border, color: t.fg, background: t.bg }} rows={3} />
           <div className="flex gap-3">
             <button onClick={() => setShowApproveDialog(false)} className="flex-1 py-2.5 rounded-xl border text-sm font-medium" style={{ borderColor: t.border, color: t.muted }}>Cancel</button>
-            <button onClick={() => { setApproved(true); setShowApproveDialog(false) }} className="flex-1 py-2.5 rounded-xl text-white text-sm font-medium" style={{ background: t.success }}>Confirm Approval</button>
+            <button onClick={async () => {
+              const id = selectedContractId
+              try {
+                 await contractsApi.approve(id)
+                 setContractStatus('Active')
+                 setRejectionReason('')
+                 setApproved(true)
+                setShowApproveDialog(false)
+                const logs = await auditApi.list()
+                setHistory((logs || []).filter((a: any) => a.contract_id === id))
+              } catch (e: any) {
+                alert(e?.message || 'Approval failed')
+              }
+            }} className="flex-1 py-2.5 rounded-xl text-white text-sm font-medium" style={{ background: t.success }}>Confirm Approval</button>
           </div>
         </Modal>
       )}
@@ -653,11 +923,23 @@ function DetailsView({ navigate, role }: PageProps & { role: Role }) {
           </div>
           <p className="text-center text-sm mb-2" style={{ color: t.fg }}>Rejecting <strong>{contractData.title}</strong></p>
           <p className="text-center text-xs mb-4" style={{ color: t.muted }}>Please provide a reason for rejection.</p>
-          <textarea placeholder="Reason for rejection (required)" className="w-full px-4 py-3 rounded-xl border text-sm outline-none resize-none mb-4"
+          <textarea placeholder="Reason for rejection (required)" value={rejectionReason} onChange={e => setRejectionReason(e.target.value)} className="w-full px-4 py-3 rounded-xl border text-sm outline-none resize-none mb-4"
             style={{ borderColor: t.border, color: t.fg, background: t.bg }} rows={3} />
           <div className="flex gap-3">
             <button onClick={() => setShowRejectDialog(false)} className="flex-1 py-2.5 rounded-xl border text-sm font-medium" style={{ borderColor: t.border, color: t.muted }}>Cancel</button>
-            <button onClick={() => { setRejected(true); setShowRejectDialog(false) }} className="flex-1 py-2.5 rounded-xl text-white text-sm font-medium" style={{ background: t.danger }}>Confirm Rejection</button>
+            <button onClick={async () => {
+              const id = selectedContractId
+              try {
+                await contractsApi.reject(id, rejectionReason)
+                setContractStatus('Rejected')
+                setRejected(true)
+                setShowRejectDialog(false)
+                const logs = await auditApi.list()
+                setHistory((logs || []).filter((a: any) => a.contract_id === id))
+              } catch (e: any) {
+                alert(e?.message || 'Rejection failed')
+              }
+            }} className="flex-1 py-2.5 rounded-xl text-white text-sm font-medium" style={{ background: t.danger }}>Confirm Rejection</button>
           </div>
         </Modal>
       )}
@@ -697,7 +979,7 @@ function DetailsView({ navigate, role }: PageProps & { role: Role }) {
 
 const PAGE_SIZE = 8
 
-export function Contracts({ navigate, view, role }: ContractsProps) {
+export function Contracts({ navigate, view, role, userId }: ContractsProps) {
   const { theme: t } = useTheme()
   const [contracts, setContracts] = useState<any[]>([])
   const [gridMode, setGridMode] = useState(false)
@@ -705,7 +987,7 @@ export function Contracts({ navigate, view, role }: ContractsProps) {
     contractsApi.list().then((data: any) => {
       const normalized = (data || []).map((c: any) => ({
         ...c,
-        status: c.status || 'draft',
+        status: (c.status === 'draft' ? 'Draft' : c.status === 'pending' || c.status === 'pending approval' || c.status === 'under review' || c.status === 'under_review' ? 'Under Review' : c.status === 'active' ? 'Active' : c.status === 'approved' ? 'Active' : c.status === 'rejected' ? 'Rejected' : (c.status || 'Draft')),
         category: c.category || c.contract_type || '',
         dept: c.dept || c.department || '',
         owner: c.owner || '',
@@ -719,7 +1001,16 @@ export function Contracts({ navigate, view, role }: ContractsProps) {
     }).catch(() => setContracts([]))
   }, [view])
   const [search, setSearch] = useState('')
-  const [statusFilter, setStatusFilter] = useState('all')
+  const [statusFilter, setStatusFilter] = useState(() => {
+    try {
+      const stored = localStorage.getItem('contractStatusFilter')
+      if (stored) {
+        localStorage.removeItem('contractStatusFilter')
+        return stored
+      }
+    } catch {}
+    return 'all'
+  })
   const [page, setPage] = useState(1)
   const [showFilterPanel, setShowFilterPanel] = useState(false)
   const [showSortPanel, setShowSortPanel] = useState(false)
@@ -730,19 +1021,21 @@ export function Contracts({ navigate, view, role }: ContractsProps) {
   const [filterCategory, setFilterCategory] = useState('All')
 
   const statusConfig: Record<string, { bg: string; text: string; label: string; icon: any }> = {
-    active: { bg: t.successBg, text: t.success, label: 'Active', icon: <CheckCircle2 size={12} /> },
+    Active: { bg: t.successBg, text: t.success, label: 'Active', icon: <CheckCircle2 size={12} /> },
+    'Under Review': { bg: t.infoBg, text: t.info, label: 'Under Review', icon: <Clock size={12} /> },
+    'Pending Approval': { bg: t.infoBg, text: t.info, label: 'Pending Approval', icon: <Clock size={12} /> },
+    Rejected: { bg: t.dangerBg, text: t.danger, label: 'Rejected', icon: <X size={12} /> },
+    Draft: { bg: t.infoBg, text: t.info, label: 'Draft', icon: <Clock size={12} /> },
     expiring: { bg: t.warningBg, text: t.warning, label: 'Expiring Soon', icon: <Clock size={12} /> },
     'at-risk': { bg: t.dangerBg, text: t.danger, label: 'At Risk', icon: <AlertTriangle size={12} /> },
-    pending: { bg: t.infoBg, text: t.info, label: 'Pending Review', icon: <Clock size={12} /> },
-    draft: { bg: t.infoBg, text: t.info, label: 'Draft', icon: <Clock size={12} /> },
   }
-  const fallbackStatus = statusConfig.draft
+  const fallbackStatus = statusConfig.Draft
 
   if (view === 'upload') return <UploadView navigate={navigate} role={role} />
-  if (view === 'details') return <DetailsView navigate={navigate} role={role} />
+  if (view === 'details') return <DetailsView navigate={navigate} role={role} userId={userId} />
 
   const filtered = contracts.filter(c =>
-    (statusFilter === 'all' || c.status === statusFilter) &&
+    (statusFilter === 'all' || String(c.status).toLowerCase() === String(statusFilter).toLowerCase()) &&
     (filterDept === 'all' || c.dept === filterDept) &&
     (filterRisk === 'all' || c.risk === filterRisk) &&
     (filterCategory === 'All' || c.category === filterCategory) &&

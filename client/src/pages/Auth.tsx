@@ -283,8 +283,9 @@ export function Auth({ currentPage, navigate, onLogin, onRegister, initialResetT
                 <label className="block text-sm font-medium mb-1.5" style={{ color: '#374151' }}>Email address</label>
                 <div className="relative">
                   <Mail size={16} className="absolute left-3 top-1/2 -translate-y-1/2" style={{ color: '#9CA3AF' }} />
-                  <input type="email" value={regEmail} onChange={e=>setRegEmail(e.target.value)} className={`${inputCls} pl-10`} style={inputStyle} onFocus={focusIn} onBlur={focusOut} placeholder="you@company.com" />
+                  <input type="email" value={regEmail} onChange={e=>{ setRegEmail(e.target.value); setError('') }} className={`${inputCls} pl-10`} style={inputStyle} onFocus={focusIn} onBlur={focusOut} placeholder="you@company.com" />
                 </div>
+                {error && <div className="text-sm text-red-600 mt-1">{error}</div>}
               </div>
 
               <div>
@@ -295,13 +296,24 @@ export function Auth({ currentPage, navigate, onLogin, onRegister, initialResetT
                 </div>
               </div>
 
-              <div>
-                <label className="block text-sm font-medium mb-1.5" style={{ color: '#374151' }}>Department</label>
-                <div className="relative">
-                  <Briefcase size={16} className="absolute left-3 top-1/2 -translate-y-1/2" style={{ color: '#9CA3AF' }} />
-                  <input type="text" value={regDept} onChange={e=>setRegDept(e.target.value)} className={`${inputCls} pl-10`} style={inputStyle} onFocus={focusIn} onBlur={focusOut} placeholder="Your department" />
+                <div>
+                  <label className="block text-sm font-medium mb-1.5" style={{ color: '#374151' }}>Department</label>
+                  <div className="relative">
+                    <Briefcase size={16} className="absolute left-3 top-1/2 -translate-y-1/2" style={{ color: '#9CA3AF' }} />
+                    <select value={regDept} onChange={e=>setRegDept(e.target.value)} className={`${inputCls} pl-10 pr-10 appearance-none`} style={inputStyle} onFocus={focusIn} onBlur={focusOut} required>
+                      <option value="">Select department</option>
+                      <option value="Administration">Administration</option>
+                      <option value="Human Resources (HR)">Human Resources (HR)</option>
+                      <option value="Finance">Finance</option>
+                      <option value="Legal">Legal</option>
+                      <option value="Information Technology (IT)">Information Technology (IT)</option>
+                      <option value="Procurement">Procurement</option>
+                      <option value="Operations">Operations</option>
+                      <option value="Sales & Marketing">Sales & Marketing</option>
+                      <option value="Compliance">Compliance</option>
+                    </select>
+                  </div>
                 </div>
-              </div>
 
               <div>
                 <label className="block text-sm font-medium mb-1.5" style={{ color: '#374151' }}>Role</label>
@@ -339,6 +351,7 @@ export function Auth({ currentPage, navigate, onLogin, onRegister, initialResetT
                 onClick={async () => {
                   setError('')
                   if (regPassword !== regConfirm) { setError('Passwords do not match'); return }
+                  if (!regDept) { setError('Department is required'); return }
                   setLoading(true)
                   try {
                     const avatar = regName.split(' ').map(x=>x[0]).join('').slice(0,2).toUpperCase()

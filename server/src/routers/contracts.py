@@ -9,6 +9,25 @@ from ..auth import get_current_user
 from ..utils.extract import extract_text
 
 router = APIRouter(prefix="/api/contracts", tags=["contracts"])
+
+def sync_contract_renewal(db, contract):
+    existing = db.query(models.Renewal).filter(models.Renewal.contract_id == contract.id).first()
+    if str(contract.auto_renewal or "").strip().lower() == "yes":
+        if not existing:
+            r = models.Renewal(
+                contract_id=contract.id,
+                renewal_date=contract.expiry_date or "",
+                status="scheduled",
+                value=contract.value or 0,
+                notes="Auto-created from contract",
+            )
+            db.add(r)
+        else:
+            existing.renewal_date = contract.expiry_date or existing.renewal_date
+            existing.value = contract.value or existing.value
+    else:
+        if existing and (existing.notes or "").startswith("Auto-created"):
+            db.delete(existing)
 UPLOAD_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "..", "uploads")
 os.makedirs(UPLOAD_DIR, exist_ok=True)
 
@@ -20,11 +39,14 @@ def list_contracts(db: Session = Depends(get_db), user=Depends(get_current_user)
 
 @router.post("", response_model=schemas.ContractOut)
 def create_contract(payload: schemas.ContractCreate, db: Session = Depends(get_db), user=Depends(get_current_user)):
-    c = models.Contract(**payload.model_dump(), created_by=user.id)
+    c = models.Contract(**payload.model_dump(), created_by=user.id, updated_by=user.id)
+    c.status = "Under Review"
     db.add(c)
+    db.flush()
+    sync_contract_renewal(db, c)
     db.commit()
     db.refresh(c)
-    log_audit(db, user, "created", "contract", f"Contract {c.title}")
+    log_audit(db, user, "created", "contract", f"Contract {c.title}", contract_id=c.id)
     return c
 
 
@@ -42,10 +64,19 @@ def update_contract(contract_id: int, payload: schemas.ContractUpdate, db: Sessi
     if not c:
         raise HTTPException(404, "Contract not found")
     for k, v in payload.model_dump(exclude_unset=True).items():
-        setattr(c, k, v)
+        if k != "status":
+            setattr(c, k, v)
+    c.status = "Under Review"
+    c.updated_by = user.id
+    c.approved_by = None
+    c.approved_by_name = ""
+    c.approved_by_role = ""
+    c.approved_at = None
+    c.rejection_reason = ""
+    sync_contract_renewal(db, c)
     db.commit()
     db.refresh(c)
-    log_audit(db, user, "updated", "contract", f"Contract {c.title}")
+    log_audit(db, user, "updated", "contract", f"Contract {c.title}", contract_id=c.id)
     return c
 
 
@@ -57,7 +88,7 @@ def delete_contract(contract_id: int, db: Session = Depends(get_db), user=Depend
     title = c.title
     db.delete(c)
     db.commit()
-    log_audit(db, user, "deleted", "contract", f"Contract {title}")
+    log_audit(db, user, "deleted", "contract", f"Contract {title}", contract_id=c.id)
     return {"ok": True}
 
 
@@ -126,7 +157,7 @@ async def upload_contract(
             contract_type=contract_type or "",
             department=department or "",
             owner=owner or "",
-            status=status or "draft",
+            status="Under Review",
             provider_name=provider_name or "",
             provider_email=provider_email or "",
             customer_name=customer_name or "",
@@ -151,6 +182,7 @@ async def upload_contract(
             file_path=saved[0]["fname"],
             extracted_text="\\n\\n".join(s["text"] for s in saved),
             created_by=user.id,
+            updated_by=user.id,
         )
         db.add(c)
         db.flush()
@@ -165,6 +197,7 @@ async def upload_contract(
                 extracted_text=s["text"],
             )
             db.add(doc)
+        sync_contract_renewal(db, c)
         db.commit()
         db.refresh(c)
     except Exception as e:
@@ -177,7 +210,7 @@ async def upload_contract(
                 pass
         raise HTTPException(500, f"Upload failed: {e}")
 
-    log_audit(db, user, "uploaded", "contract", f"Contract {c.title}")
+    log_audit(db, user, "uploaded", "contract", f"Contract {c.title}", contract_id=c.id)
     return c
 
 
@@ -232,6 +265,7 @@ async def add_documents(
         db.commit()
         for doc in created:
             db.refresh(doc)
+        log_audit(db, user, "uploaded", "document", f"{len(created)} document(s) uploaded", contract_id=c.id)
     except Exception as e:
         db.rollback()
         for p in saved_paths:
@@ -250,19 +284,23 @@ def approve_contract(contract_id: int, db: Session = Depends(get_db), user=Depen
         raise HTTPException(404, "Contract not found")
     if c.created_by is not None and c.created_by == user.id:
         raise HTTPException(403, "You cannot approve or reject a contract that you created.")
-    if user.role not in ("administrator", "legal-manager"):
+    if c.updated_by is not None and c.updated_by == user.id:
+        raise HTTPException(403, "You cannot approve or reject a contract that you edited.")
+    if user.role not in ("administrator", "legal-manager", "contract-manager"):
         raise HTTPException(403, "Insufficient permissions")
-    if c.status in ("approved", "rejected"):
+    if c.status in ("Active", "Rejected"):
         raise HTTPException(400, "Contract already processed")
-    c.status = "approved"
+    c.status = "Active"
     c.approved_by = user.id
     c.approved_by_name = user.name
     c.approved_by_role = user.role
     c.approved_at = datetime.utcnow()
     c.rejection_reason = ""
+    if c.created_by is not None and c.created_by != user.id:
+        db.add(models.Notification(user_id=c.created_by, title="Contract Approved", message=f"Your contract '{c.title}' has been approved and is now Active.", notif_type="success"))
     db.commit()
     db.refresh(c)
-    log_audit(db, user, "approved", "contract", f"Contract {c.title}")
+    log_audit(db, user, "approved", "contract", f"Contract {c.title}", contract_id=c.id)
     return c
 
 
@@ -271,25 +309,31 @@ def reject_contract(contract_id: int, reason: str = "", db: Session = Depends(ge
     c = db.query(models.Contract).filter(models.Contract.id == contract_id).first()
     if not c:
         raise HTTPException(404, "Contract not found")
+    if not (reason or "").strip():
+        raise HTTPException(400, "Rejection reason is required")
     if c.created_by is not None and c.created_by == user.id:
         raise HTTPException(403, "You cannot approve or reject a contract that you created.")
-    if user.role not in ("administrator", "legal-manager"):
+    if c.updated_by is not None and c.updated_by == user.id:
+        raise HTTPException(403, "You cannot approve or reject a contract that you edited.")
+    if user.role not in ("administrator", "legal-manager", "contract-manager"):
         raise HTTPException(403, "Insufficient permissions")
-    if c.status in ("approved", "rejected"):
+    if c.status in ("Active", "Rejected"):
         raise HTTPException(400, "Contract already processed")
-    c.status = "rejected"
+    c.status = "Rejected"
     c.approved_by = user.id
     c.approved_by_name = user.name
     c.approved_by_role = user.role
     c.approved_at = datetime.utcnow()
-    c.rejection_reason = reason or ""
+    c.rejection_reason = (reason or "").strip()
+    if c.created_by is not None and c.created_by != user.id:
+        db.add(models.Notification(user_id=c.created_by, title="Contract Rejected", message=f"Your contract '{c.title}' was rejected. Reason: {c.rejection_reason}", notif_type="warning"))
     db.commit()
     db.refresh(c)
-    log_audit(db, user, "rejected", "contract", f"Contract {c.title}")
+    log_audit(db, user, "rejected", "contract", f"Contract {c.title}. Reason: {c.rejection_reason}", contract_id=c.id)
     return c
 
 
-def log_audit(db, user, action, resource, details=""):
-    entry = models.AuditLog(user_id=user.id, user_name=user.name, action=action, resource=resource, details=details)
+def log_audit(db, user, action, resource, details="", contract_id=None):
+    entry = models.AuditLog(user_id=user.id, user_name=user.name, action=action, resource=resource, details=details, contract_id=contract_id)
     db.add(entry)
     db.commit()
